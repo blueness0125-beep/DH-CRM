@@ -28,18 +28,21 @@ const fixture = {
     ["B3", "S1", "T1", "D1", "D3"],
   ],
 };
+const headers = Object.fromEntries(
+  fixture.headers.map((key, i) => ["H" + i, key]),
+);
+const targets: Record<string, string> = Object.fromEntries(
+  fixture.targets.map((key, i) => ["C" + i, key]),
+);
 const prompt =
-  "Map Korean headers to their canonical targets by meaning. Use REVIEW when unsure. Return one property per header in columns. Independently, for each benefit B1, B2, B3 return the policy ID whose tokens at positions 2 through 5 are identical to the benefit tokens. Ignore each row's first element (its own ID). Any '?' in a benefit always means REVIEW. " +
-  JSON.stringify(fixture);
-const schema = z
-  .object({
-    columns: z.record(z.string(), z.string()),
-    B1: z.literal("P2"),
-    B2: z.literal("REVIEW"),
-    B3: z.literal("P1"),
-  })
-  .strict();
-const policyChoice = { type: "string", enum: ["P1", "P2", "REVIEW"] };
+  "Classify the synthetic Korean insurance header aliases. Return a JSON object mapping each H id to the closest C id of identical meaning, or REVIEW if unsure. Synthetic row context only. Never output row matches or values. " +
+  JSON.stringify({
+    headers,
+    targets,
+    policies: fixture.policies,
+    benefits: fixture.benefits,
+  });
+const schema = z.record(z.string(), z.string());
 async function generate() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("unconfigured");
@@ -57,22 +60,13 @@ async function generate() {
       abortSignal: AbortSignal.timeout(10500),
       responseJsonSchema: {
         type: "object",
-        properties: {
-          columns: {
-            type: "object",
-            properties: Object.fromEntries(
-              fixture.headers.map((h) => [
-                h,
-                { type: "string", enum: [...fixture.targets, "REVIEW"] },
-              ]),
-            ),
-            required: fixture.headers,
-          },
-          B1: policyChoice,
-          B2: policyChoice,
-          B3: policyChoice,
-        },
-        required: ["columns", "B1", "B2", "B3"],
+        properties: Object.fromEntries(
+          Object.keys(headers).map((h) => [
+            h,
+            { type: "string", enum: [...Object.keys(targets), "REVIEW"] },
+          ]),
+        ),
+        required: Object.keys(headers),
       },
     },
   });
@@ -84,11 +78,10 @@ export async function guide(request = generate) {
     if (!text || text.length > 4096) return null;
     const result = schema.parse(JSON.parse(text));
     const columns: Record<string, string> = {};
-    if (Object.keys(result.columns).length !== fixture.headers.length)
-      return null;
-    for (const key of fixture.headers) {
-      const target = result.columns[key];
-      if (target === "REVIEW") continue;
+    if (Object.keys(result).length !== fixture.headers.length) return null;
+    for (const [id, key] of Object.entries(headers)) {
+      if (result[id] === "REVIEW") continue;
+      const target = targets[result[id]];
       if (target !== aliases[key]) return null;
       columns[key] = target;
     }
