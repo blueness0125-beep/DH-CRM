@@ -103,31 +103,3 @@ export function getGuide() {
   }
   return cached;
 }
-
-// Fixed input diagnostic. Never expose errors, headers, response text or configuration.
-export async function syntheticCheck() {
-  if (!process.env.GEMINI_API_KEY) return "unconfigured";
-  try {
-    const text = await generate();
-    if (!text) return "empty";
-    if (await guide(async () => text)) return "validated";
-    const json = JSON.parse(text);
-    if (!schema.safeParse(json).success) return "format";
-    return "mapping";
-  } catch (e) {
-    if (e instanceof SyntaxError) return "format";
-    if (
-      e instanceof Error &&
-      (e.name === "AbortError" || e.name === "TimeoutError")
-    )
-      return "timeout";
-    if (
-      e &&
-      typeof e === "object" &&
-      "status" in e &&
-      [400, 401, 403, 404, 429, 500, 503].includes(Number(e.status))
-    )
-      return "provider-" + Number(e.status);
-    return "transport";
-  }
-}
