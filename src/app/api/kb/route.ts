@@ -115,7 +115,11 @@ export async function POST(req: Request) {
         ))
     )
       return fail(422);
-    report = { ...b, ...current };
+    report = {
+      ...b,
+      ...current,
+      asOf: new Date(Date.now() + 32400000).toISOString().slice(0, 10),
+    };
   }
   const values = {
     stage,

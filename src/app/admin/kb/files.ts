@@ -53,20 +53,21 @@ export async function download(
   const lines = [
     "건강보장 점검 제안서",
     name + "   |   " + stage + "   |   사무실 상담 기준 v" + version,
-    "유효 계약 " + s.count + "건     확인된 개인 월납 소계 " + s.total,
-    "보장 항목    /    기준    /    확인 금액    /    판정",
+    "현재 보장 중 " + s.count + "건     확인된 개인 월납 소계 " + s.total,
+    "보장 항목    /    기준    /    확인 금액    /    판정    /    부족액(하한)    /    근거",
     ...s.rows.map((row) => row.join("    /    ")),
     "간병 기준은 상해·질병 각각 1~180일입니다.",
     "기준 미달 항목은 기존 보장 유지와 보강을 함께 검토하세요.",
     "미확인 항목은 원본과 약관 확인 전 판단을 보류합니다.",
     "계약별 현황",
-    ...b.cards.map((c) =>
+    "보장 기준일 " + s.day,
+    ...s.live.map((c) =>
       [
         c.company,
         c.product,
-        c.status,
+        c.status + " · " + (c.payment ?? "납입 미확인"),
         c.period,
-        c.premium === null ? "미제공" : c.premium + "원",
+        c.display,
         c.page + "쪽",
       ].join(" · "),
     ),

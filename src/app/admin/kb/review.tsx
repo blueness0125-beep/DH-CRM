@@ -82,7 +82,7 @@ export default function Review({
   const stage = d?.stage ?? "정리 중";
   const editable = !review && ["정리 중", "수정 요청"].includes(stage);
   const { rules, version } = settings || editable || !d ? current : d.report;
-  const s = b && summary(b, rules);
+  const s = b && summary(editable ? { ...b, asOf: undefined } : b, rules);
   function save(action: string) {
     return run(async () => {
       let source = "";
@@ -108,7 +108,7 @@ export default function Review({
   return (
     <fieldset
       disabled={busy}
-      className="mx-auto max-w-5xl space-y-5 text-sm [&_button]:rounded-lg [&_button]:bg-teal-800 [&_button]:px-4 [&_button]:py-2 [&_button]:text-white [&_input]:min-w-0 [&_input]:rounded [&_input]:border [&_input]:p-2 [&_a]:text-teal-700"
+      className="mx-auto max-w-5xl space-y-3 text-sm [&_button]:rounded-lg [&_button]:bg-teal-800 [&_button]:px-4 [&_button]:py-2 [&_button]:text-white [&_input]:min-w-0 [&_input]:rounded [&_input]:border [&_input]:p-2 [&_a]:text-teal-700"
     >
       <nav className="flex justify-between">
         {back}
@@ -213,106 +213,223 @@ export default function Review({
           {d?.report.note && <p>검토 의견 · {d.report.note}</p>}
           {b && s && (
             <>
-              <div className="grid grid-cols-3 rounded-xl bg-slate-900 py-5 text-center text-white">
-                {["유효 계약 수", "확인된 월 보험료", "확인 필요"].map(
-                  (t, i) => (
-                    <div key={t}>
-                      {t}
-                      <strong className="block text-xl">
-                        {[s.count + "건", s.total, s.pending + "항목"][i]}
-                      </strong>
-                    </div>
-                  ),
-                )}
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {b.cards.map((c, i) => (
+              <section className="space-y-2">
+                <div className="flex flex-wrap items-baseline gap-3">
+                  <h2 className="text-lg font-bold">
+                    현재 보장 중 {s.count}건
+                  </h2>
+                  <span className="text-slate-500">
+                    확인된 개인 월납 {s.total}
+                  </span>
+                  <small className="ml-auto">{s.day} 기준</small>
+                </div>
+                {s.live.map((c) => (
                   <article
-                    key={i}
-                    className="rounded-xl border bg-card p-4 shadow-sm"
+                    key={c.index}
+                    className="grid rounded-xl border bg-card px-5 py-3 shadow-sm sm:grid-cols-[1fr_32%]"
                   >
-                    <span className="float-right text-teal-700">
-                      {c.status}
-                    </span>
-                    <b>{c.company}</b>
-                    <h3 className="my-2 text-base font-semibold">
-                      {c.product}
-                    </h3>
-                    {c.period}
-                    <p className="mt-2 font-bold">
-                      {c.premium === null
-                        ? "미제공"
-                        : c.premium.toLocaleString() + "원"}{" "}
-                      · 원본 {c.page}쪽 {c.verified ? "✓" : "확인 필요"}
-                    </p>
-                    {editable && (
-                      <details>
-                        <summary>계약 확인 / 수정</summary>
-                        {(
-                          [
-                            "company",
-                            "product",
-                            "status",
-                            "period",
-                            "premium",
-                            "page",
-                          ] as const
-                        ).map((key, j) => (
-                          <label className="block" key={key}>
-                            {
-                              [
-                                "보험사",
-                                "상품",
-                                "상태 (유효/만기/해지)",
-                                "기간",
-                                "개인 월납 원",
-                                "근거 쪽",
-                              ][j]
-                            }
-                            <input
-                              className="w-full"
-                              value={c[key] ?? ""}
-                              onChange={(e) => {
-                                const t = e.target.value;
-                                if (key === "premium")
-                                  c.premium = t === "" ? null : +t;
-                                else if (key === "page") c.page = +t;
-                                else c[key] = t;
-                                c.verified = false;
-                                update({ ...b });
-                              }}
-                            />
-                          </label>
-                        ))}
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={c.verified}
-                            onChange={() => {
-                              c.verified = !c.verified;
-                              update({ ...b });
-                            }}
-                          />{" "}
-                          개인 월납·상태 확인 (가족 부담은 빈칸)
-                        </label>
-                        <button
-                          onClick={() => {
-                            b.cards.splice(i, 1);
-                            for (const x of b.items)
-                              if (x.contract >= i) {
-                                x.contract = -1;
-                                x.ok = false;
-                              }
-                            update({ ...b });
-                          }}
-                        >
-                          행 제외
-                        </button>
-                      </details>
-                    )}
+                    <div className="pr-4">
+                      <span className="rounded bg-teal-50 px-2 py-0.5 text-xs font-bold text-teal-800">
+                        {c.company}
+                      </span>
+                      <h3 className="my-1 break-keep text-base font-bold [overflow-wrap:anywhere]">
+                        {c.product}
+                      </h3>
+                      <div className="flex flex-wrap gap-3 text-xs text-slate-600">
+                        <b className="text-teal-700">
+                          보장 중{" "}
+                          {c.status === "일부 특약" ? "(일부 특약)" : ""} ·{" "}
+                          {c.payment ?? "납입 미확인"}
+                        </b>
+                        {c.period}
+                        <span>원본 {c.page}쪽</span>
+                      </div>
+                    </div>
+                    <div className="flex flex-col justify-center text-right sm:border-l sm:pl-5">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-xs text-slate-500">
+                          {c.payTerm || "납입 조건 미표시"}
+                        </span>
+                        <strong className="text-lg">{c.display}</strong>
+                      </div>
+                      {c.history && (
+                        <small className="text-slate-500">{c.history}</small>
+                      )}
+                    </div>
                   </article>
                 ))}
-              </div>
+              </section>
+              <section className="overflow-x-auto rounded-xl border bg-card p-4">
+                <div className="mb-3 flex flex-wrap items-center gap-3">
+                  <h2 className="text-lg font-bold">보장별 기준 대비</h2>
+                  <b className="text-rose-700">기준 미달 {s.short}</b>
+                  <b className="text-amber-700">확인 필요 {s.pending}</b>
+                  <small className="ml-auto text-slate-500">
+                    범위 기준은 하한까지의 부족액 · 미확인은 미가입을 뜻하지
+                    않습니다
+                  </small>
+                </div>
+                <table className="w-full min-w-[640px] text-right tabular-nums">
+                  <thead className="bg-slate-50 text-xs text-slate-600">
+                    <tr>
+                      {[
+                        "보장 항목",
+                        "현재 확인액",
+                        "사무실 기준",
+                        "부족 금액",
+                        "판정",
+                      ].map((t) => (
+                        <th key={t} className="p-2 first:text-left">
+                          {t}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {s.rows.map(([label, target, amount, state, gap, why]) => (
+                      <tr key={label} className="border-t">
+                        <td className="p-2 text-left">
+                          <details>
+                            <summary className="cursor-pointer font-medium">
+                              {label}
+                            </summary>
+                            <small>{why}</small>
+                          </details>
+                        </td>
+                        <td>{amount}</td>
+                        <td>{target}</td>
+                        <td className="font-bold text-rose-700">{gap}</td>
+                        <td className="p-2">
+                          <b
+                            className={
+                              "rounded px-2 py-1 text-xs " +
+                              (state === "기준 미달"
+                                ? "bg-rose-50 text-rose-700"
+                                : state === "확인 필요"
+                                  ? "bg-amber-50 text-amber-800"
+                                  : "bg-teal-50 text-teal-800")
+                            }
+                          >
+                            {state}
+                          </b>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+              {(editable || s.other.length > 0) && (
+                <details open={editable}>
+                  <summary>
+                    계약 확인 · 현재 목록 제외 {s.other.length}건
+                  </summary>
+                  <div>
+                    {b.cards.map(
+                      (c, i) =>
+                        (editable || s.other.some((x) => x.index === i)) && (
+                          <article key={i} className="border-b py-2">
+                            {c.company} {c.product} · {c.status} · {c.period} ·
+                            원본 {c.page}쪽 ·{" "}
+                            {s.other.find((x) => x.index === i)?.state ??
+                              "보장 중"}
+                            {editable && (
+                              <details>
+                                <summary>계약 확인 / 수정</summary>
+
+                                <label>
+                                  납입 상태{" "}
+                                  <select
+                                    value={c.payment ?? "확인 필요"}
+                                    onChange={(e) => {
+                                      c.payment = e.target
+                                        .value as typeof c.payment;
+                                      c.verified = false;
+                                      update({ ...b });
+                                    }}
+                                  >
+                                    {[
+                                      "확인 필요",
+                                      "납입 중",
+                                      "납입 완료",
+                                      "납입기간 만료",
+                                      "납입면제",
+                                    ].map((t) => (
+                                      <option key={t}>{t}</option>
+                                    ))}
+                                  </select>
+                                </label>
+                                {(
+                                  [
+                                    "company",
+                                    "product",
+                                    "status",
+                                    "period",
+                                    "premium",
+                                    "page",
+                                    "payTerm",
+                                    "history",
+                                  ] as const
+                                ).map((key, j) => (
+                                  <label className="block" key={key}>
+                                    {
+                                      [
+                                        "보험사",
+                                        "상품",
+                                        "보장 상태 (유효/일부 특약/종료/해지/실효/미확인)",
+                                        "보장 기간 (YYYY.MM.DD ~ YYYY.MM.DD)",
+                                        "개인 월납 원",
+                                        "근거 쪽",
+                                        "납입 주기 · 기간",
+                                        "확인된 횟수 · 납입률 · 누적액",
+                                      ][j]
+                                    }
+                                    <input
+                                      className="w-full"
+                                      value={c[key] ?? ""}
+                                      onChange={(e) => {
+                                        const t = e.target.value;
+                                        if (key === "premium")
+                                          c.premium = t === "" ? null : +t;
+                                        else if (key === "page") c.page = +t;
+                                        else c[key] = t;
+                                        c.verified = false;
+                                        update({ ...b });
+                                      }}
+                                    />
+                                  </label>
+                                ))}
+                                <label>
+                                  <input
+                                    type="checkbox"
+                                    checked={c.verified}
+                                    onChange={() => {
+                                      c.verified = !c.verified;
+                                      update({ ...b });
+                                    }}
+                                  />{" "}
+                                  개인 월납·상태 확인 (가족 부담은 빈칸)
+                                </label>
+                                <button
+                                  onClick={() => {
+                                    b.cards.splice(i, 1);
+                                    for (const x of b.items)
+                                      if (x.contract >= i) {
+                                        x.contract = -1;
+                                        x.ok = false;
+                                      }
+                                    update({ ...b });
+                                  }}
+                                >
+                                  행 제외
+                                </button>
+                              </details>
+                            )}
+                          </article>
+                        ),
+                    )}
+                  </div>
+                </details>
+              )}{" "}
               {editable && (
                 <button
                   onClick={() =>
@@ -328,6 +445,7 @@ export default function Review({
                           status: "미확인",
                           page: 1,
                           verified: false,
+                          payment: "확인 필요",
                         },
                       ],
                     })
@@ -336,32 +454,6 @@ export default function Review({
                   + 계약 추가
                 </button>
               )}
-              <section className="rounded-xl border bg-card p-4">
-                <h2 className="mb-3 text-lg font-bold">보장별 기준 대비</h2>
-                {[["항목", "상담 기준", "확인 금액", "판정"], ...s.rows].map(
-                  (row) => (
-                    <div
-                      key={row[0]}
-                      className="grid grid-cols-[2fr_1.4fr_1fr_1fr] border-t py-2"
-                    >
-                      {row.map((t, i) => (
-                        <span
-                          key={i}
-                          className={
-                            t === "충족"
-                              ? "text-teal-700"
-                              : i === 3
-                                ? "text-amber-700"
-                                : ""
-                          }
-                        >
-                          {t}
-                        </span>
-                      ))}
-                    </div>
-                  ),
-                )}
-              </section>
               <details>
                 <summary>
                   원문 대조 · 담보 {b.items.length}건 / 서식 확인{" "}
@@ -398,6 +490,24 @@ export default function Review({
                         onChange={(e) => (x.page = +e.target.value)}
                       />
                       쪽
+                      <input
+                        placeholder="특약 기간 (계약과 다를 때)"
+                        value={x.period ?? ""}
+                        onChange={(e) => (x.period = e.target.value)}
+                      />
+                      <select
+                        value={x.cover ?? ""}
+                        onChange={(e) =>
+                          (x.cover = e.target.value as typeof x.cover)
+                        }
+                      >
+                        <option value="" disabled>
+                          계약 기간 적용
+                        </option>
+                        {["유효", "종료", "확인 필요"].map((t) => (
+                          <option key={t}>{t}</option>
+                        ))}
+                      </select>
                       <select
                         value={x.contract}
                         onChange={(e) => (x.contract = +e.target.value)}
