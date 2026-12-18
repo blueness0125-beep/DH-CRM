@@ -139,7 +139,7 @@ export async function download(
   y += 14;
   text(name + " 고객님", left, y, 12, ink, "left", 90);
   text(
-    "기준일  " + s.day + "     /     사무실 기준 v" + version,
+    "기준일  " + s.day + "     /     제안 기준 v" + version,
     right,
     y,
     9,
@@ -204,7 +204,7 @@ export async function download(
         ),
       );
     cells(
-      ["항목", "현재 확인액", "사무실 기준", ["부족액", "판정", "판정"][index]],
+      ["항목", "현재 확인액", "제안 기준", ["부족액", "판정", "판정"][index]],
       true,
     );
     rule(y + 2);
