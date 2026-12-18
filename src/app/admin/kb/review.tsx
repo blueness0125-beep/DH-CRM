@@ -1,6 +1,7 @@
 "use client";
 import "@fontsource/noto-sans-kr/400.css";
 import { useState, useEffect } from "react";
+import { Policy } from "./policy";
 import { summary, labels, type Body } from "./model";
 import { download, read } from "./files";
 type Rules = { version: number; rules: number[][] };
@@ -51,10 +52,12 @@ async function call(
 export default function Review({
   id,
   settings = false,
+  readOnly = false,
   renewal,
 }: {
   id: string;
   settings?: boolean;
+  readOnly?: boolean;
   renewal?: string;
 }) {
   const [v, set] = useState<View>(),
@@ -105,7 +108,11 @@ export default function Review({
     );
   const { canManageRules, d, current, name } = v;
   const stage = d?.stage ?? "정리 중";
-  const editable = ["정리 중", "수정 요청"].includes(stage);
+  if (readOnly && !d)
+    return (
+      <p className="text-sm text-slate-600">저장된 KB 보장분석이 없습니다.</p>
+    );
+  const editable = !readOnly && ["정리 중", "수정 요청"].includes(stage);
   const { rules, version } = settings || editable || !d ? current : d.report;
   const s = b && summary(editable ? { ...b, asOf: undefined } : b, rules);
   function save(action: string) {
@@ -246,47 +253,49 @@ export default function Review({
               <section className="space-y-2">
                 <div className="flex flex-wrap items-baseline gap-3">
                   <h2 className="text-lg font-bold">
-                    현재 보장 중 {s.count}건
+                    {s.count
+                      ? "현재 보장 중 " + s.count + "건"
+                      : !b.cards.length
+                        ? "계약 목록 인식 실패 · 보장 여부 미확인"
+                        : "현재 보장 여부 확인 필요"}
                   </h2>
                   <span className="text-slate-500">
                     확인된 개인 월납 {s.total}
                   </span>
                   <small className="ml-auto">{s.day} 기준</small>
                 </div>
-                {s.live.map((c) => (
-                  <article
-                    key={c.index}
-                    className="grid rounded-xl border bg-card px-5 py-3 shadow-sm sm:grid-cols-[1fr_32%]"
+                {(!b.items.length ||
+                  b.items.some((x) => !b.cards[x.contract])) && (
+                  <p
+                    role="alert"
+                    className="rounded bg-amber-50 p-3 text-amber-900"
                   >
-                    <div className="pr-4">
-                      <span className="rounded bg-teal-50 px-2 py-0.5 text-xs font-bold text-teal-800">
-                        {c.company}
-                      </span>
-                      <h3 className="my-1 break-keep text-base font-bold [overflow-wrap:anywhere]">
-                        {c.product}
-                      </h3>
-                      <div className="flex flex-wrap gap-3 text-xs text-slate-600">
-                        <b className="text-teal-700">
-                          보장 중{" "}
-                          {c.status === "일부 특약" ? "(일부 특약)" : ""} ·{" "}
-                          {c.payment ?? "납입 미확인"}
-                        </b>
-                        {c.period}
-                        <span>원본 {c.page}쪽</span>
-                      </div>
-                    </div>
-                    <div className="flex flex-col justify-center text-right sm:border-l sm:pl-5">
-                      <div className="flex flex-wrap items-center justify-between gap-1">
-                        <span className="text-xs text-slate-500">
-                          {c.payTerm || "납입 조건 미표시"}
-                        </span>
-                        <strong className="text-lg">{c.display}</strong>
-                      </div>
-                      {c.history && (
-                        <small className="text-slate-500">{c.history}</small>
-                      )}
-                    </div>
-                  </article>
+                    {b.items.length
+                      ? "계약 미연결 담보 " +
+                        b.items.filter((x) => !b.cards[x.contract]).length +
+                        "건"
+                      : "담보 인식 실패"}{" "}
+                    · 미가입을 의미하지 않습니다. 원본을 대조하세요.
+                  </p>
+                )}
+                {[
+                  ...s.live,
+                  ...s.other.filter(
+                    (c) => !c.verified || c.state === "확인 필요",
+                  ),
+                ].map((c) => (
+                  <Policy
+                    key={c.index}
+                    card={c}
+                    state={
+                      c.active
+                        ? "보장 중" +
+                          (c.status === "일부 특약" ? " (일부 특약)" : "")
+                        : c.status + " · " + c.state
+                    }
+                    display={c.display}
+                    items={b.items.filter((x) => x.contract === c.index)}
+                  />
                 ))}
               </section>
               <section className="overflow-x-auto rounded-xl border bg-card p-4">
@@ -484,120 +493,124 @@ export default function Review({
                   + 계약 추가
                 </button>
               )}
-              <details>
-                <summary>
-                  원문 대조 · 담보 {b.items.length}건 / 서식 확인{" "}
-                  {b.warnings.length}건
-                </summary>
-                {b.warnings.map((w, i) => (
-                  <p key={i}>{w}</p>
-                ))}
-                <p>
-                  같은 범위·지급 단위·동시 지급이 확인된 금액만 인정하세요.
-                  간병은 1~180일, 요양병원·통합서비스 별도. 제외 항목도
-                  확인하세요.
-                </p>
-                <fieldset disabled={!editable}>
-                  {b.items.map((x, i) => (
-                    <div
-                      key={i}
-                      className="my-3 flex flex-wrap gap-2 border-b pb-2"
-                      onChange={(e) => {
-                        if ((e.target as HTMLInputElement).type !== "checkbox")
-                          x.ok = false;
-                        update({ ...b });
-                      }}
-                    >
-                      <input
-                        className="w-full"
-                        value={x.raw}
-                        readOnly={!x.raw.startsWith("수동")}
-                        onChange={(e) => (x.raw = e.target.value)}
-                      />
-                      <input
-                        className="w-14"
-                        value={x.page}
-                        onChange={(e) => (x.page = +e.target.value)}
-                      />
-                      쪽
-                      <input
-                        placeholder="특약 기간 (계약과 다를 때)"
-                        value={x.period ?? ""}
-                        onChange={(e) => (x.period = e.target.value)}
-                      />
-                      <select
-                        value={x.cover ?? ""}
-                        onChange={(e) =>
-                          (x.cover = e.target.value as typeof x.cover)
-                        }
-                      >
-                        <option value="" disabled>
-                          계약 기간 적용
-                        </option>
-                        {["유효", "종료", "확인 필요"].map((t) => (
-                          <option key={t}>{t}</option>
-                        ))}
-                      </select>
-                      <select
-                        value={x.contract}
-                        onChange={(e) => (x.contract = +e.target.value)}
-                      >
-                        <option value={-1}>계약 미연결</option>
-                        {b.cards.map((c, j) => (
-                          <option key={j} value={j}>
-                            {j + 1}. {c.company} {c.product}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={x.kind}
-                        onChange={(e) => (x.kind = +e.target.value)}
-                      >
-                        <option value={-1}>별도 / 제외</option>
-                        {labels.map((l, j) => (
-                          <option key={j} value={j}>
-                            {l}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        className="w-24"
-                        value={x.value ?? ""}
-                        onChange={(e) => (x.value = +e.target.value || null)}
-                      />
-                      만원
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={x.ok}
-                          onChange={() => (x.ok = !x.ok)}
-                        />{" "}
-                        확인
-                      </label>
-                    </div>
+              {!readOnly && (
+                <details>
+                  <summary>
+                    원문 대조 · 담보 {b.items.length}건 / 서식 확인{" "}
+                    {b.warnings.length}건
+                  </summary>
+                  {b.warnings.map((w, i) => (
+                    <p key={i}>{w}</p>
                   ))}
-                  <button
-                    onClick={() =>
-                      update({
-                        ...b,
-                        items: [
-                          ...b.items,
-                          {
-                            raw: "수동 · ",
-                            value: null,
-                            contract: -1,
-                            kind: -1,
-                            page: 1,
-                            ok: false,
-                          },
-                        ],
-                      })
-                    }
-                  >
-                    + 담보 추가
-                  </button>
-                </fieldset>
-              </details>
+                  <p>
+                    같은 범위·지급 단위·동시 지급이 확인된 금액만 인정하세요.
+                    간병은 1~180일, 요양병원·통합서비스 별도. 제외 항목도
+                    확인하세요.
+                  </p>
+                  <fieldset disabled={!editable}>
+                    {b.items.map((x, i) => (
+                      <div
+                        key={i}
+                        className="my-3 flex flex-wrap gap-2 border-b pb-2"
+                        onChange={(e) => {
+                          if (
+                            (e.target as HTMLInputElement).type !== "checkbox"
+                          )
+                            x.ok = false;
+                          update({ ...b });
+                        }}
+                      >
+                        <input
+                          className="w-full"
+                          value={x.raw}
+                          readOnly={!x.raw.startsWith("수동")}
+                          onChange={(e) => (x.raw = e.target.value)}
+                        />
+                        <input
+                          className="w-14"
+                          value={x.page}
+                          onChange={(e) => (x.page = +e.target.value)}
+                        />
+                        쪽
+                        <input
+                          placeholder="특약 기간 (계약과 다를 때)"
+                          value={x.period ?? ""}
+                          onChange={(e) => (x.period = e.target.value)}
+                        />
+                        <select
+                          value={x.cover ?? ""}
+                          onChange={(e) =>
+                            (x.cover = e.target.value as typeof x.cover)
+                          }
+                        >
+                          <option value="" disabled>
+                            계약 기간 적용
+                          </option>
+                          {["유효", "종료", "확인 필요"].map((t) => (
+                            <option key={t}>{t}</option>
+                          ))}
+                        </select>
+                        <select
+                          value={x.contract}
+                          onChange={(e) => (x.contract = +e.target.value)}
+                        >
+                          <option value={-1}>계약 미연결</option>
+                          {b.cards.map((c, j) => (
+                            <option key={j} value={j}>
+                              {j + 1}. {c.company} {c.product}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={x.kind}
+                          onChange={(e) => (x.kind = +e.target.value)}
+                        >
+                          <option value={-1}>별도 / 제외</option>
+                          {labels.map((l, j) => (
+                            <option key={j} value={j}>
+                              {l}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          className="w-24"
+                          value={x.value ?? ""}
+                          onChange={(e) => (x.value = +e.target.value || null)}
+                        />
+                        만원
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={x.ok}
+                            onChange={() => (x.ok = !x.ok)}
+                          />{" "}
+                          확인
+                        </label>
+                      </div>
+                    ))}
+                    <button
+                      onClick={() =>
+                        update({
+                          ...b,
+                          items: [
+                            ...b.items,
+                            {
+                              raw: "수동 · ",
+                              value: null,
+                              contract: -1,
+                              kind: -1,
+                              page: 1,
+                              ok: false,
+                            },
+                          ],
+                        })
+                      }
+                    >
+                      + 담보 추가
+                    </button>
+                  </fieldset>
+                </details>
+              )}
               {editable && (
                 <div className="flex flex-wrap gap-3">
                   <label>
@@ -612,7 +625,7 @@ export default function Review({
                   <button onClick={() => save("검토 요청")}>검토 요청</button>
                 </div>
               )}
-              {stage === "검토 요청" && (
+              {!readOnly && stage === "검토 요청" && (
                 <div className="flex flex-wrap gap-2">
                   <input
                     placeholder="검토 의견"

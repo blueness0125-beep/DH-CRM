@@ -1,4 +1,28 @@
 import { parse, summary, type Body } from "./model";
+type Token = { x: number; s: string; width: number };
+function columns(lines: Token[][]) {
+  let cuts: number[] = [];
+  return lines.map((line) => {
+    const tokens = line.filter((t) => t.s).sort((a, b) => a.x - b.x);
+    const raw = tokens.map((t) => t.s).join(" ");
+    if (
+      /상품명/.test(raw) &&
+      /회사명|보험사|보험회사/.test(raw) &&
+      tokens.length >= 3 &&
+      tokens.some((t) => t.s === "상품명")
+    ) {
+      cuts = tokens
+        .slice(1)
+        .map((t, i) => (tokens[i].x + tokens[i].width + t.x) / 2);
+      return tokens.map((t) => t.s).join("\t");
+    }
+    if (!cuts.length || tokens.length < 2) return raw;
+    const row = Array.from({ length: cuts.length + 1 }, () => [] as string[]);
+    for (const t of tokens)
+      row[cuts.filter((x) => x < t.x + t.width / 2).length].push(t.s);
+    return row.map((c) => c.join(" ")).join("\t");
+  });
+}
 export async function read(file: File) {
   if (file.size > 3000000) throw Error("3MB 이하 PDF를 선택하세요");
   const pdf = await import("pdfjs-dist");
@@ -14,25 +38,38 @@ export async function read(file: File) {
     const pages: string[][] = [];
     for (let n = 1; n <= doc.numPages; n++) {
       const p = await doc.getPage(n);
-      const lines = new Map<number, { x: number; s: string }[]>();
+      const lines = new Map<number, Token[]>();
       for (const t of (await p.getTextContent()).items)
         if ("str" in t) {
-          const y = Math.round(t.transform[5] / 3);
+          if (!t.str.trim()) continue;
+          const y =
+            [...lines.keys()].find(
+              (v) => Math.abs(v - t.transform[5]) <= 2.5,
+            ) ?? t.transform[5];
           lines.set(y, [
             ...(lines.get(y) ?? []),
-            { x: t.transform[4], s: t.str.trim() },
+            { x: t.transform[4], s: t.str.trim(), width: t.width },
           ]);
         }
+      const ordered = [...lines.entries()]
+        .sort(([a], [b]) => b - a)
+        .map(([, l]) => l);
+      const table = ordered
+        .slice(0, 12)
+        .flat()
+        .map((t) => t.s)
+        .join("")
+        .replace(/\s/g, "");
       pages.push(
-        [...lines.entries()]
-          .sort(([a], [b]) => b - a)
-          .map(([, l]) =>
-            l
-              .sort((a, b) => a.x - b.x)
-              .map((t) => t.s)
-              .filter(Boolean)
-              .join(" "),
-          ),
+        /전체계약리스트|상품별가입담보상세|신정원담보명/.test(table)
+          ? columns(ordered)
+          : ordered.map((l) =>
+              l
+                .sort((a, b) => a.x - b.x)
+                .map((t) => t.s)
+                .filter(Boolean)
+                .join(" "),
+            ),
       );
     }
     return parse(pages);

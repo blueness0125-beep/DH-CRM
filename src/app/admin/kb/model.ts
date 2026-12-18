@@ -28,6 +28,10 @@ export const rules = z
   );
 export const card = z.object({
   company: z.string(),
+  ref: z
+    .string()
+    .regex(/^••••[A-Za-z0-9]{1,4}$/)
+    .optional(),
   payment: z
     .enum(["납입 중", "납입 완료", "납입기간 만료", "납입면제", "확인 필요"])
     .optional(),
@@ -43,6 +47,10 @@ export const card = z.object({
 export type Card = z.infer<typeof card>;
 export const item = z.object({
   raw: z.string(),
+  category: z.string().optional(),
+  title: z.string().optional(),
+  face: z.string().optional(),
+  basis: z.enum(["정액형", "실손형"]).optional(),
   cover: z.enum(["유효", "종료", "확인 필요"]).optional(),
   period: z.string().optional(),
   page: z.number().int().positive(),
@@ -205,7 +213,29 @@ export function benefit(raw: string, kind: number) {
     Number(m[1].replaceAll(",", "") + (m[2] ?? "")) * (m[3] ? 10000 : 1);
   return Number.isSafeInteger(won) && won > 0 ? won / 10000 : null;
 }
+function classify(name: string) {
+  return /요양병원|통합서비스|항암방사선|항암약물|이륜차/.test(name)
+    ? -1
+    : [
+        /일반암진단/,
+        /뇌혈관질환진단/,
+        /허혈성심장질환진단/,
+        /^(?!.*비급여).*암주요치료/,
+        /비급여암주요치료/,
+        /(특정|주요)순환계.*치료/,
+        /상해.*간병인사용/,
+        /질병.*간병인사용/,
+      ].findIndex((re) => re.test(name));
+}
 export function parse(pages: string[][]): Body {
+  if (
+    pages.some((page) =>
+      /전체계약리스트|상품별가입담보상세|신정원담보명/.test(
+        page.slice(0, 12).join("").replace(/\s/g, ""),
+      ),
+    )
+  )
+    return tables(pages);
   const cards: Card[] = [],
     items: Item[] = [],
     warnings: string[] = [];
@@ -251,18 +281,7 @@ export function parse(pages: string[][]): Body {
       const m = /원/.test(s);
       if (!m && !/특약|진단|치료|간병/.test(s)) continue;
       const name = s.replace(/\s/g, "");
-      const kind = /요양병원|통합서비스|항암방사선|항암약물|이륜차/.test(name)
-        ? -1
-        : [
-            /일반암진단/,
-            /뇌혈관질환진단/,
-            /허혈성심장질환진단/,
-            /^(?!.*비급여).*암주요치료/,
-            /비급여암주요치료/,
-            /(특정|주요)순환계.*치료/,
-            /상해.*간병인사용/,
-            /질병.*간병인사용/,
-          ].findIndex((re) => re.test(name));
+      const kind = classify(name);
       items.push({
         raw,
         page: p + 1,
@@ -275,5 +294,222 @@ export function parse(pages: string[][]): Body {
   });
   if (!cards.length || !items.length)
     warnings.push("계약 또는 담보 미인식 · 원본 대조 후 직접 추가");
+  return { cards, items, warnings, checked: false };
+}
+
+// A tab represents a measured PDF column. Never carry the previous contract across rows.
+const compact = (s: string) => s.replace(/\s/g, "");
+const dateToken = /\b(?:19|20|21)\d\d(?:[./-]\d{1,2}){1,2}\b/g;
+const money =
+  /(?:^|\s)([\d,]+(?:\.\d+)?\s*(?:만\s*)?원(?:\s*\/\s*(?:일|년|회|월))?)(?=\s|$)/g;
+function tables(pages: string[][]): Body {
+  const cards: Card[] = [],
+    items: Item[] = [],
+    warnings: string[] = [];
+  const rows: { raw: string; page: number; fields: Record<string, string> }[] =
+    [];
+  const warn = (page: number, msg: string) => warnings.push(page + "쪽 " + msg);
+  pages.forEach((lines, p) => {
+    const page = p + 1,
+      head = compact(lines.slice(0, 12).join(""));
+    if (
+      /담보별가입현황/.test(head) &&
+      !/상품별가입담보상세|전체계약리스트/.test(head)
+    )
+      return;
+    const detail = /상품별가입담보상세|신정원담보명/.test(head);
+    if (!detail && !/전체계약리스트|계약목록|계약현황/.test(head)) {
+      warn(page, "서식 확인");
+      return;
+    }
+    let headers: string[] = [];
+    for (const raw of lines) {
+      const cols = raw.split("\t").map((x) => x.trim());
+      if (
+        /상품명/.test(compact(raw)) &&
+        /회사명|보험사|보험회사/.test(compact(raw))
+      ) {
+        headers = cols.map(compact);
+        continue;
+      }
+      const fields: Record<string, string> =
+        headers.length === cols.length && cols.length > 1
+          ? Object.fromEntries(headers.map((h, i) => [h, cols[i]]))
+          : {};
+      if (!raw.trim() || /전체\s*계약리스트|상품별\s*가입담보상세/.test(raw))
+        continue;
+      if (detail) {
+        if (
+          fields.회사담보명 ||
+          fields.신정원담보명 ||
+          /원|특약|진단|치료|간병|상해|질병|\d{4}[./-]/.test(raw)
+        )
+          rows.push({ raw, page, fields });
+        continue;
+      }
+      const company =
+        fields.회사명 ||
+        fields.보험회사 ||
+        fields.보험사 ||
+        raw.match(/(?:^|\s)(\S+(?:보험|생명|화재|손보|생보|공제))(?=\s)/)?.[1];
+      const product =
+        fields.상품명 ||
+        (company
+          ? raw
+              .split(company)[1]
+              ?.trim()
+              .split(
+                /\s+(?=정상|유효|유지|해지|만기|실효|납입|월납|\d{4}[./-]|\d[\d,]+원)/,
+              )[0]
+          : "");
+      if (!company || !product) {
+        if (/보험|생명|화재|원|\d{4}[./-]/.test(raw)) warn(page, "계약행 확인");
+        continue;
+      }
+      const dates = raw.match(dateToken) ?? [];
+      const period =
+        fields.보험기간 ||
+        fields.보장기간 ||
+        (fields.보험시기 && fields.보험종기
+          ? fields.보험시기 + " ~ " + fields.보험종기
+          : dates.length === 2
+            ? dates.join(" ~ ")
+            : "");
+      const status =
+        fields.계약상태 ||
+        fields.상태 ||
+        raw.match(
+          /(?:^|\s)(정상|유효|유지|해지|만기|실효|종료|보장 중)(?=\s|$)/,
+        )?.[1] ||
+        "미확인";
+      const ref = (fields.증권번호 || fields.계약번호 || "").match(
+        /[A-Za-z0-9]{4}$/,
+      )?.[0];
+      const pay =
+        fields.납입상태 ||
+        raw.match(
+          /(?:^|\s)(납입\s*완료|완납|납입\s*면제|납입기간\s*만료|납입\s*중)(?=\s|$)/,
+        )?.[1] ||
+        "";
+      const payment = /납입\s*완료|완납/.test(pay)
+        ? "납입 완료"
+        : /납입\s*면제/.test(pay)
+          ? "납입면제"
+          : /납입기간\s*만료/.test(pay)
+            ? "납입기간 만료"
+            : /납입\s*중/.test(pay)
+              ? "납입 중"
+              : "확인 필요";
+      const premium =
+        fields.월보험료 ||
+        fields.월납보험료 ||
+        (fields.납입주기 === "월납" ? fields.보험료 : "") ||
+        "";
+      cards.push({
+        company,
+        product,
+        status,
+        period,
+        page,
+        verified: false,
+        payment,
+        payTerm: [fields.납입주기, fields.납입기간].filter(Boolean).join(" "),
+        premium: /^[\d,]+\s*원$/.test(premium)
+          ? Number(premium.replace(/\D/g, ""))
+          : null,
+        ref: ref ? "••••" + ref : undefined,
+      });
+    }
+  });
+  const seen = new Set<string>();
+  for (const { raw, page, fields: f } of rows) {
+    const measured = Object.keys(f).length > 0;
+    const dates = raw.match(dateToken) ?? [];
+    const period =
+      f.보험시기 && f.보험종기
+        ? f.보험시기 + " ~ " + f.보험종기
+        : dates.length === 2
+          ? dates.join(" ~ ")
+          : "";
+    const key = " " + raw.trim().replace(/\s+/g, " ") + " ";
+    let candidates = cards.flatMap((c, i) =>
+      (
+        measured
+          ? compact(f.회사명 || f.보험사 || "") === compact(c.company) &&
+            compact(f.상품명 || "") === compact(c.product)
+          : key.includes(" " + c.company + " " + c.product + " ")
+      )
+        ? [i]
+        : [],
+    );
+    if (
+      candidates.length > 1 &&
+      period &&
+      new Set(
+        candidates.map((i) =>
+          compact(cards[i].company + ":" + cards[i].product),
+        ),
+      ).size === 1
+    )
+      candidates = candidates.filter(
+        (i) => compact(cards[i].period) === compact(period),
+      );
+    const contract = candidates.length === 1 ? candidates[0] : -1;
+    const face = f.가입금액 || [...raw.matchAll(money)].at(-1)?.[1] || "";
+    const pair = contract >= 0 ? cards[contract] : undefined;
+    const tail = pair
+      ? raw.slice(raw.indexOf(pair.product) + pair.product.length).trim()
+      : raw;
+    const title =
+      f.회사담보명 ||
+      tail.split(face || "\t")[0].trim() ||
+      f.신정원담보명 ||
+      raw;
+    const category =
+      f.신정원담보명 || (pair ? raw.split(pair.company)[0].trim() : "");
+    const name = compact([f.보장유형, f.보장구분, category, title].join(" "));
+    const basis =
+      /실손형/.test(name) && !/정액형/.test(name)
+        ? "실손형"
+        : /정액형/.test(name) && !/실손형/.test(name)
+          ? "정액형"
+          : undefined;
+    const kind = basis === "실손형" ? -1 : classify(name);
+    const signature = JSON.stringify([
+      contract,
+      compact(category),
+      compact(title),
+      compact(face),
+      compact(period),
+    ]);
+    if (contract >= 0 && seen.has(signature)) {
+      warn(page, "중복 후보 · 원본 대조");
+      continue;
+    }
+    seen.add(signature);
+    if (contract < 0) warn(page, "담보 연결 확인");
+    items.push({
+      raw,
+      cover:
+        f.보장상태 === "종료" || f.보장상태 === "유효"
+          ? f.보장상태
+          : f.보장상태
+            ? "확인 필요"
+            : undefined,
+      page,
+      contract,
+      category,
+      title,
+      face,
+      basis,
+      period,
+      kind,
+      value:
+        kind < 0 ? null : benefit(category + " " + title + " " + face, kind),
+      ok: false,
+    });
+  }
+  if (!cards.length || !items.length)
+    warnings.push("계약 또는 담보 인식 실패 · 원본 확인");
   return { cards, items, warnings, checked: false };
 }

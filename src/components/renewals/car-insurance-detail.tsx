@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -175,6 +176,8 @@ type Props = {
   onContractSaved: () => void
 }
 
+const SavedKB = dynamic(() => import("@/app/admin/kb/review"), { ssr: false })
+
 export function CarInsuranceDetail({ entry, onContractSaved }: Props) {
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
   const [contractOpen, setContractOpen] = useState(false)
@@ -288,6 +291,13 @@ export function CarInsuranceDetail({ entry, onContractSaved }: Props) {
       </section>
 
       {/* 차량정보 */}
+      {process.env.NEXT_PUBLIC_KB_REVIEW === "1" && entry.customer_id && (
+        <section className="rounded-xl border bg-background p-3">
+          <SectionTitle>KB 보장분석 · 저장 내역</SectionTitle>
+          <SavedKB key={entry.customer_id + ":" + entry.등록번호} id={entry.customer_id} renewal={entry.등록번호} readOnly />
+        </section>
+      )}
+
       {entry.차량정보 && (
         <section className="rounded-lg border bg-background p-4 space-y-2">
           <SectionTitle>차량정보</SectionTitle>
