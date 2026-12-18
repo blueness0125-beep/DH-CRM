@@ -14,16 +14,24 @@ type View = {
     report: Body & Rules & { note?: string };
   };
 };
-async function call(id: string, action: string, data = {}) {
+async function call(id: string, action: string, data = {}, file?: File) {
+  const metadata = JSON.stringify({ id, action, ...data });
+  const form = new FormData();
+  if (file) {
+    form.append("metadata", metadata);
+    form.append("pdf", file, "original.pdf");
+  }
   const res = await fetch("/api/kb", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id, action, ...data }),
+    headers: file ? undefined : { "Content-Type": "application/json" },
+    body: file ? form : metadata,
   });
   if (!res.ok)
     throw Error(
       (
         {
+          413: "원본 3MB 또는 분석 데이터 800KB 한도를 초과했습니다.",
+          415: "정상적인 PDF 파일을 선택하세요.",
           409: "다른 변경이 있습니다. 새로고침하세요.",
           422: "계약·담보 연결과 확인 체크를 완료하세요.",
           403: "접근 권한 또는 서버 설정을 확인하세요.",
@@ -85,23 +93,18 @@ export default function Review({
   const s = b && summary(editable ? { ...b, asOf: undefined } : b, rules);
   function save(action: string) {
     return run(async () => {
-      let source = "";
-      if (file) {
-        const reader = new FileReader();
-        source = await new Promise<string>((resolve, reject) => {
-          reader.onload = () => resolve(String(reader.result).split(",")[1]);
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
-      }
-      await call(id, action, {
-        source,
-        body: b,
-        revision: d?.revision ?? 0,
-        version,
-        rules,
-        note,
-      });
+      await call(
+        id,
+        action,
+        {
+          body: b,
+          revision: d?.revision ?? 0,
+          version,
+          rules,
+          note,
+        },
+        file,
+      );
       location.reload();
     });
   }

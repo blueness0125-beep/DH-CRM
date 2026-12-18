@@ -66,3 +66,27 @@ b.items[0].cover = "유효";
 assert.equal(check().short, 1);
 b.items[0].period = "2020~2023";
 assert.equal(check().short, 0);
+for (const amount of [
+  "10만원/일",
+  "10만 원 / 일",
+  "100,000원/일",
+  "100,000 원 / 일",
+]) {
+  const raw = "질병간병인사용 " + amount;
+  const [x] = parse([["가입담보", raw]]).items;
+  assert.equal(x.value, 10);
+  assert.equal(x.kind, 7);
+  assert.equal(x.raw, raw);
+  assert.equal(x.ok, false);
+}
+for (const raw of [
+  "질병간병인사용 10만원/년",
+  "질병간병인사용 연 1회 10만원",
+  "질병간병인사용 180일",
+  "질병간병인사용 10만원",
+  "일반암진단 10만원/일",
+  "물리치료 30회 5만원",
+  "질병간병인사용 10만원/일 20만원/일",
+]) {
+  assert.equal(parse([["가입담보", raw]]).items[0].value, null, raw);
+}

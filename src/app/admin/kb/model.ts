@@ -185,6 +185,26 @@ export function summary(b: Body, r: number[][]) {
     short: rows.filter((x) => x[3] === "기준 미달").length,
   };
 }
+
+// Amounts are in 만원. Preserve the unmodified source line and refuse mixed bases.
+export function benefit(raw: string, kind: number) {
+  const text = raw.replace(/\s+/g, "");
+  const m = text.match(
+    /(?:^|[^\d.,+-])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(만)?원(\/일)?$/,
+  );
+  if (
+    !m ||
+    /물리치료|건당|회당|연간|연\d|년당|월당|매월|매년|\/년|\/연|\/월/.test(text)
+  )
+    return null;
+  const prefix = text.slice(0, text.length - m.slice(1).join("").length);
+  if (/\d만?원|\d(?:회|건)/.test(prefix)) return null;
+  const daily = !!m[4] || /일당|1일당/.test(prefix);
+  if (daily !== (kind === 6 || kind === 7)) return null;
+  const won =
+    Number(m[1].replaceAll(",", "") + (m[2] ?? "")) * (m[3] ? 10000 : 1);
+  return Number.isSafeInteger(won) && won > 0 ? won / 10000 : null;
+}
 export function parse(pages: string[][]): Body {
   const cards: Card[] = [],
     items: Item[] = [],
@@ -228,7 +248,7 @@ export function parse(pages: string[][]): Body {
       );
       if (matches.length || /보험사|상품명|계약번호/.test(s))
         contract = matches.length === 1 ? cards.indexOf(matches[0]) : -1;
-      const m = s.match(/([\d.]+)\s*(만)?원\s*$/);
+      const m = /원/.test(s);
       if (!m && !/특약|진단|치료|간병/.test(s)) continue;
       const name = s.replace(/\s/g, "");
       const kind = /요양병원|통합서비스|항암방사선|항암약물|이륜차/.test(name)
@@ -248,7 +268,7 @@ export function parse(pages: string[][]): Body {
         page: p + 1,
         contract,
         kind,
-        value: m ? Number(m[1]) / (m[2] ? 1 : 10000) || null : null,
+        value: benefit(raw, kind),
         ok: false,
       });
     }

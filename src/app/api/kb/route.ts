@@ -3,11 +3,14 @@ import { createClient as admin } from "@supabase/supabase-js";
 import { body, rules, defaults } from "@/app/admin/kb/model";
 import { z } from "zod";
 export async function POST(req: Request) {
+  const multipart = req.headers
+    .get("content-type")
+    ?.startsWith("multipart/form-data;");
   const fail = (status = 403) => new Response(null, { status });
   if (
     process.env.NEXT_PUBLIC_KB_REVIEW !== "1" ||
     !process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    req.headers.get("content-type") !== "application/json" ||
+    (!multipart && req.headers.get("content-type") !== "application/json") ||
     new URL(req.headers.get("origin") || "https://invalid.invalid").host !==
       req.headers.get("host")
   )
@@ -17,7 +20,21 @@ export async function POST(req: Request) {
     data: { user },
   } = await sb.auth.getUser();
   if (!user) return fail();
-  const x = await req.json();
+
+  if (
+    Number(req.headers.get("content-length")) > (multipart ? 3900000 : 800000)
+  )
+    return fail(413);
+  const form = multipart ? await req.formData().catch(() => null) : null;
+  const metadata = multipart ? form?.get("metadata") : await req.text();
+  if (typeof metadata !== "string") return fail(400);
+  if (Buffer.byteLength(metadata) > 800000) return fail(413);
+  const x = await Promise.resolve(metadata)
+    .then((s) => JSON.parse(s))
+    .catch(() => null);
+  if (!x || typeof x !== "object" || "source" in x) return fail(400);
+  const upload = form?.get("pdf");
+
   if (!z.uuid().safeParse(x.id).success) return fail();
   const { data: c } = await sb
     .from("customers")
@@ -45,6 +62,26 @@ export async function POST(req: Request) {
       .maybeSingle();
   const { data: d, error } = await query();
   if (error) return fail(503);
+  let source = "";
+  if (multipart) {
+    if (review || d || !["정리 중", "검토 요청"].includes(x.action))
+      return fail();
+    if (
+      !upload ||
+      typeof upload === "string" ||
+      upload.type !== "application/pdf" ||
+      form?.getAll("pdf").length !== 1
+    )
+      return fail(415);
+    if (upload.size > 3000000) return fail(413);
+    const bytes = Buffer.from(await upload.arrayBuffer());
+    if (
+      bytes.subarray(0, 5).toString() !== "%PDF-" ||
+      !bytes.subarray(-1024).includes("%%EOF")
+    )
+      return fail(415);
+    source = bytes.toString("base64");
+  }
   const { data: r, error: e } = await db
     .from("kb_rules")
     .select("version,rules")
@@ -127,15 +164,7 @@ export async function POST(req: Request) {
     actor: user.id,
     updated_at: new Date().toISOString(),
   };
-  if (
-    !d &&
-    (typeof x.source !== "string" ||
-      x.source.length > 4000000 ||
-      !Buffer.from(x.source, "base64")
-        .subarray(0, 5)
-        .equals(Buffer.from("%PDF-")))
-  )
-    return fail(400);
+  if (!d && !source) return fail(400);
   const result = d
     ? await db
         .from("kb_cases")
@@ -144,8 +173,6 @@ export async function POST(req: Request) {
         .eq("revision", d.revision)
         .select("revision")
         .single()
-    : await db
-        .from("kb_cases")
-        .insert({ ...values, customer: x.id, source: x.source });
+    : await db.from("kb_cases").insert({ ...values, customer: x.id, source });
   return result.error ? fail(409) : json(true);
 }
