@@ -1,0 +1,495 @@
+"use client";
+import "@fontsource/noto-sans-kr/400.css";
+import { useState, useEffect } from "react";
+import { summary, labels, type Body } from "./model";
+import { download, read } from "./files";
+type Rules = { version: number; rules: number[][] };
+type View = {
+  name: string;
+  review: boolean;
+  current: Rules;
+  d: null | {
+    revision: number;
+    stage: string;
+    report: Body & Rules & { note?: string };
+  };
+};
+async function call(id: string, action: string, data = {}) {
+  const res = await fetch("/api/kb", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, action, ...data }),
+  });
+  if (!res.ok)
+    throw Error(
+      (
+        {
+          409: "다른 변경이 있습니다. 새로고침하세요.",
+          422: "계약·담보 연결과 확인 체크를 완료하세요.",
+          403: "접근 권한 또는 서버 설정을 확인하세요.",
+        } as Record<number, string>
+      )[res.status] ?? "자료와 입력값을 확인하세요.",
+    );
+  return res;
+}
+export default function Review({
+  id,
+  settings = false,
+}: {
+  id: string;
+  settings?: boolean;
+}) {
+  const [v, set] = useState<View>(),
+    [b, update] = useState<Body>(),
+    [file, select] = useState<File>(),
+    [msg, tell] = useState("불러오는 중…"),
+    [busy, lock] = useState(false),
+    [note, write] = useState("");
+  useEffect(() => {
+    call(id, "load")
+      .then((r) => r.json())
+      .then((data: View) => {
+        set(data);
+        update(data.d?.report);
+        tell("");
+      })
+      .catch((e) => tell(e.message));
+  }, [id]);
+  async function run(fn: () => Promise<void>) {
+    lock(true);
+    tell("");
+    try {
+      await fn();
+    } catch (e) {
+      tell(e instanceof Error ? e.message : "처리 실패");
+    } finally {
+      lock(false);
+    }
+  }
+  const base = "/admin/kb/" + id;
+  const back = (
+    <a href={settings ? base : "/admin/customers/" + id}>
+      ← {settings ? "보장분석" : "기존 고객 화면"}
+    </a>
+  );
+  if (!v)
+    return (
+      <>
+        {back} · {msg}
+      </>
+    );
+  const { review, d, current, name } = v;
+  const stage = d?.stage ?? "정리 중";
+  const editable = !review && ["정리 중", "수정 요청"].includes(stage);
+  const { rules, version } = settings || editable || !d ? current : d.report;
+  const s = b && summary(b, rules);
+  function save(action: string) {
+    return run(async () => {
+      let source = "";
+      if (file) {
+        const reader = new FileReader();
+        source = await new Promise<string>((resolve, reject) => {
+          reader.onload = () => resolve(String(reader.result).split(",")[1]);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+      }
+      await call(id, action, {
+        source,
+        body: b,
+        revision: d?.revision ?? 0,
+        version,
+        rules,
+        note,
+      });
+      location.reload();
+    });
+  }
+  return (
+    <fieldset
+      disabled={busy}
+      className="mx-auto max-w-5xl space-y-5 text-sm [&_button]:rounded-lg [&_button]:bg-teal-800 [&_button]:px-4 [&_button]:py-2 [&_button]:text-white [&_input]:min-w-0 [&_input]:rounded [&_input]:border [&_input]:p-2 [&_a]:text-teal-700"
+    >
+      <nav className="flex justify-between">
+        {back}
+        {!settings && (
+          <a href={base + "/settings"} target="_blank">
+            사무실 기준 v{current.version} ↗
+          </a>
+        )}
+      </nav>
+      <p role="alert" className="sticky top-0 bg-amber-50 text-amber-900">
+        {busy ? "처리 중…" : msg}
+      </p>
+      {settings ? (
+        <>
+          <h1 className="text-xl font-bold">
+            사무실 공통 기준 · v{version} (만원)
+          </h1>
+          {rules.map((row, i) => (
+            <div key={i} className="grid grid-cols-3 gap-2">
+              {labels[i]}
+              {i > 5 ? " 1~180일 / 일" : ""}
+              {row.map((n, j) => (
+                <input
+                  key={j}
+                  type="number"
+                  disabled={!review}
+                  value={n || ""}
+                  onChange={(e) => {
+                    row[j] = +e.target.value;
+                    set({ ...v });
+                  }}
+                />
+              ))}
+            </div>
+          ))}
+          {review && (
+            <button onClick={() => save("rules")}>관리자 · 새 버전 저장</button>
+          )}
+        </>
+      ) : (
+        <>
+          <header className="flex flex-wrap items-center gap-4">
+            <h1 className="mr-auto text-2xl font-bold">
+              {name}{" "}
+              <small className="text-sm text-teal-700">
+                {stage} · v{version}
+              </small>
+            </h1>
+            {d && (
+              <button
+                onClick={() =>
+                  run(async () => {
+                    const url = URL.createObjectURL(
+                      await (await call(id, "source")).blob(),
+                    );
+                    const a = document.createElement("a");
+                    a.target = "_blank";
+                    a.rel = "noopener";
+                    a.href = url;
+                    a.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 120000);
+                  })
+                }
+              >
+                원본 PDF 열기
+              </button>
+            )}
+            {review &&
+              d &&
+              b &&
+              ["검토 요청", "그대로 유지", "제안서 생성"].includes(stage) && (
+                <button
+                  onClick={() =>
+                    run(() => download(name, b, rules, version, stage))
+                  }
+                >
+                  제안서 PDF 다운로드
+                </button>
+              )}
+          </header>
+          {editable && !d && (
+            <label>
+              KB 보장분석 PDF · 3MB 이하 필수{" "}
+              <input
+                type="file"
+                accept="application/pdf"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f)
+                    run(async () => {
+                      update(undefined);
+                      select(undefined);
+                      const data = await read(f);
+                      update(data);
+                      select(f);
+                    });
+                }}
+              />
+            </label>
+          )}
+          {review && !d && "담당자가 자료를 등록하기 전입니다."}
+          {d?.report.note && <p>검토 의견 · {d.report.note}</p>}
+          {b && s && (
+            <>
+              <div className="grid grid-cols-3 rounded-xl bg-slate-900 py-5 text-center text-white">
+                {["유효 계약 수", "확인된 월 보험료", "확인 필요"].map(
+                  (t, i) => (
+                    <div key={t}>
+                      {t}
+                      <strong className="block text-xl">
+                        {[s.count + "건", s.total, s.pending + "항목"][i]}
+                      </strong>
+                    </div>
+                  ),
+                )}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {b.cards.map((c, i) => (
+                  <article
+                    key={i}
+                    className="rounded-xl border bg-card p-4 shadow-sm"
+                  >
+                    <span className="float-right text-teal-700">
+                      {c.status}
+                    </span>
+                    <b>{c.company}</b>
+                    <h3 className="my-2 text-base font-semibold">
+                      {c.product}
+                    </h3>
+                    {c.period}
+                    <p className="mt-2 font-bold">
+                      {c.premium === null
+                        ? "미제공"
+                        : c.premium.toLocaleString() + "원"}{" "}
+                      · 원본 {c.page}쪽 {c.verified ? "✓" : "확인 필요"}
+                    </p>
+                    {editable && (
+                      <details>
+                        <summary>계약 확인 / 수정</summary>
+                        {(
+                          [
+                            "company",
+                            "product",
+                            "status",
+                            "period",
+                            "premium",
+                            "page",
+                          ] as const
+                        ).map((key, j) => (
+                          <label className="block" key={key}>
+                            {
+                              [
+                                "보험사",
+                                "상품",
+                                "상태 (유효/만기/해지)",
+                                "기간",
+                                "개인 월납 원",
+                                "근거 쪽",
+                              ][j]
+                            }
+                            <input
+                              className="w-full"
+                              value={c[key] ?? ""}
+                              onChange={(e) => {
+                                const t = e.target.value;
+                                if (key === "premium")
+                                  c.premium = t === "" ? null : +t;
+                                else if (key === "page") c.page = +t;
+                                else c[key] = t;
+                                c.verified = false;
+                                update({ ...b });
+                              }}
+                            />
+                          </label>
+                        ))}
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={c.verified}
+                            onChange={() => {
+                              c.verified = !c.verified;
+                              update({ ...b });
+                            }}
+                          />{" "}
+                          개인 월납·상태 확인 (가족 부담은 빈칸)
+                        </label>
+                        <button
+                          onClick={() => {
+                            b.cards.splice(i, 1);
+                            for (const x of b.items)
+                              if (x.contract >= i) {
+                                x.contract = -1;
+                                x.ok = false;
+                              }
+                            update({ ...b });
+                          }}
+                        >
+                          행 제외
+                        </button>
+                      </details>
+                    )}
+                  </article>
+                ))}
+              </div>
+              {editable && (
+                <button
+                  onClick={() =>
+                    update({
+                      ...b,
+                      cards: [
+                        ...b.cards,
+                        {
+                          company: "",
+                          product: "",
+                          period: "",
+                          premium: null,
+                          status: "미확인",
+                          page: 1,
+                          verified: false,
+                        },
+                      ],
+                    })
+                  }
+                >
+                  + 계약 추가
+                </button>
+              )}
+              <section className="rounded-xl border bg-card p-4">
+                <h2 className="mb-3 text-lg font-bold">보장별 기준 대비</h2>
+                {[["항목", "상담 기준", "확인 금액", "판정"], ...s.rows].map(
+                  (row) => (
+                    <div
+                      key={row[0]}
+                      className="grid grid-cols-[2fr_1.4fr_1fr_1fr] border-t py-2"
+                    >
+                      {row.map((t, i) => (
+                        <span
+                          key={i}
+                          className={
+                            t === "충족"
+                              ? "text-teal-700"
+                              : i === 3
+                                ? "text-amber-700"
+                                : ""
+                          }
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  ),
+                )}
+              </section>
+              <details>
+                <summary>
+                  원문 대조 · 담보 {b.items.length}건 / 서식 확인{" "}
+                  {b.warnings.length}건
+                </summary>
+                {b.warnings.map((w, i) => (
+                  <p key={i}>{w}</p>
+                ))}
+                <p>
+                  같은 범위·지급 단위·동시 지급이 확인된 금액만 인정하세요.
+                  간병은 1~180일, 요양병원·통합서비스 별도. 제외 항목도
+                  확인하세요.
+                </p>
+                <fieldset disabled={!editable}>
+                  {b.items.map((x, i) => (
+                    <div
+                      key={i}
+                      className="my-3 flex flex-wrap gap-2 border-b pb-2"
+                      onChange={(e) => {
+                        if ((e.target as HTMLInputElement).type !== "checkbox")
+                          x.ok = false;
+                        update({ ...b });
+                      }}
+                    >
+                      <input
+                        className="w-full"
+                        value={x.raw}
+                        readOnly={!x.raw.startsWith("수동")}
+                        onChange={(e) => (x.raw = e.target.value)}
+                      />
+                      <input
+                        className="w-14"
+                        value={x.page}
+                        onChange={(e) => (x.page = +e.target.value)}
+                      />
+                      쪽
+                      <select
+                        value={x.contract}
+                        onChange={(e) => (x.contract = +e.target.value)}
+                      >
+                        <option value={-1}>계약 미연결</option>
+                        {b.cards.map((c, j) => (
+                          <option key={j} value={j}>
+                            {j + 1}. {c.company} {c.product}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={x.kind}
+                        onChange={(e) => (x.kind = +e.target.value)}
+                      >
+                        <option value={-1}>별도 / 제외</option>
+                        {labels.map((l, j) => (
+                          <option key={j} value={j}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        className="w-24"
+                        value={x.value ?? ""}
+                        onChange={(e) => (x.value = +e.target.value || null)}
+                      />
+                      만원
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={x.ok}
+                          onChange={() => (x.ok = !x.ok)}
+                        />{" "}
+                        확인
+                      </label>
+                    </div>
+                  ))}
+                  <button
+                    onClick={() =>
+                      update({
+                        ...b,
+                        items: [
+                          ...b.items,
+                          {
+                            raw: "수동 · ",
+                            value: null,
+                            contract: -1,
+                            kind: -1,
+                            page: 1,
+                            ok: false,
+                          },
+                        ],
+                      })
+                    }
+                  >
+                    + 담보 추가
+                  </button>
+                </fieldset>
+              </details>
+              {editable && (
+                <div className="flex flex-wrap gap-3">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={b.checked}
+                      onChange={() => update({ ...b, checked: !b.checked })}
+                    />{" "}
+                    원본·누락·중복·지급 단위 대조 완료
+                  </label>
+                  <button onClick={() => save("정리 중")}>임시 저장</button>
+                  <button onClick={() => save("검토 요청")}>검토 요청</button>
+                </div>
+              )}
+              {review && stage === "검토 요청" && (
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    placeholder="검토 의견"
+                    value={note}
+                    onChange={(e) => write(e.target.value)}
+                  />
+                  {["수정 요청", "그대로 유지", "제안서 생성"].map((t) => (
+                    <button key={t} onClick={() => save(t)}>
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </fieldset>
+  );
+}

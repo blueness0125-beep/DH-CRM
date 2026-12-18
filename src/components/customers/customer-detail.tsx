@@ -131,6 +131,7 @@ export function CustomerDetail({ customer, familyMembers }: CustomerDetailProps)
             <BookOpen className="mr-2 h-4 w-4" />
             상담일지
           </Button>
+          {process.env.NEXT_PUBLIC_KB_REVIEW === "1" && <Link className="text-sm font-semibold text-teal-700" href={`/admin/kb/${customer.id}`}>보장분석 →</Link>}
           <Link href={`/admin/customers/${customer.id}/edit`}>
             <Button size="sm">
               <Pencil className="mr-2 h-4 w-4" />

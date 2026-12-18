@@ -518,6 +518,7 @@ export function NewCarInsuranceForm({ mode = "create", edit }: Props) {
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <input type="hidden" {...register("customer_id")} />
+            {process.env.NEXT_PUBLIC_KB_REVIEW === "1" && watch("customer_id") && <a className="text-sm font-semibold text-teal-700" target="_blank" rel="noopener" href={`/admin/kb/${watch("customer_id")}`}>보장분석 ↗</a>}
 
             <Tabs defaultValue="info">
               <TabsList>
