@@ -29,7 +29,7 @@ const fixture = {
   ],
 };
 const prompt =
-  "Synthetic insurance schema. Map each headers entry to a targets label or REVIEW in order. Each synthetic row has ID, insurer token, product token, start token, end token. Return matches in benefits order using only unique full matches by all four tokens. Unknown tokens require REVIEW. Return JSON {columns:string[],matches:string[]}. " +
+  "Synthetic insurance schema. Map each headers entry to a targets label or REVIEW in order. Each synthetic row has ID, insurer token, product token, start token, end token. Return matches in benefits order using only unique full matches by all four tokens. A match is the matching policy ID alone, never a benefit ID. Use exactly three string entries in matches. Unknown tokens require REVIEW. Return JSON {columns:string[],matches:string[]}. " +
   JSON.stringify(fixture);
 const schema = z
   .object({
@@ -39,7 +39,7 @@ const schema = z
   .strict();
 async function generate() {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return;
+  if (!apiKey) throw new Error("unconfigured");
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: { timeout: 10000, retryOptions: { attempts: 1 } },
@@ -93,4 +93,32 @@ export function getGuide() {
     });
   }
   return cached;
+}
+
+// Fixed input diagnostic. Never expose errors, headers, response text or configuration.
+export async function syntheticCheck() {
+  if (!process.env.GEMINI_API_KEY) return "unconfigured";
+  try {
+    const text = await generate();
+    if (!text) return "empty";
+    if (await guide(async () => text)) return "validated";
+    const json = JSON.parse(text);
+    if (!schema.safeParse(json).success) return "format";
+    return "mapping";
+  } catch (e) {
+    if (e instanceof SyntaxError) return "format";
+    if (
+      e instanceof Error &&
+      (e.name === "AbortError" || e.name === "TimeoutError")
+    )
+      return "timeout";
+    if (
+      e &&
+      typeof e === "object" &&
+      "status" in e &&
+      [400, 401, 403, 404, 429, 500, 503].includes(Number(e.status))
+    )
+      return "provider-" + Number(e.status);
+    return "transport";
+  }
 }
