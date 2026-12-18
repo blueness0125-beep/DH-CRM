@@ -1,9 +1,10 @@
-import { getGuide } from "./guide";
+import { extract } from "./guide";
 import { renewalAccess } from "./renewal";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as admin } from "@supabase/supabase-js";
 import { body, rules, defaults } from "@/app/admin/kb/model";
 import { z } from "zod";
+export const maxDuration = 60;
 export async function POST(req: Request) {
   const multipart = req.headers
     .get("content-type")
@@ -70,9 +71,11 @@ export async function POST(req: Request) {
       .maybeSingle();
   const { data: d, error } = await query();
   if (error) return fail(503);
+  if (x.action === "analyze" && d) return fail(409);
   let source = "";
   if (multipart) {
-    if (d || !["정리 중", "검토 요청"].includes(x.action)) return fail();
+    if (d || !["정리 중", "검토 요청", "analyze"].includes(x.action))
+      return fail();
     if (
       !upload ||
       typeof upload === "string" ||
@@ -100,8 +103,8 @@ export async function POST(req: Request) {
   const json = (v: unknown) =>
     Response.json(v, { headers: { "Cache-Control": "private,no-store" } });
   if (x.action === "analyze") {
-    if (d || multipart) return fail(409);
-    return json({ columns: await getGuide() });
+    if (!multipart || !source) return fail(400);
+    return json({ facts: await extract(source) });
   }
   if (x.action === "load")
     return json({ name: c.name, canManageRules, d, current });

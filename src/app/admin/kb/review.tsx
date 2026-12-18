@@ -230,6 +230,11 @@ export default function Review({
           {editable && !d && (
             <label>
               KB 보장분석 PDF · 3MB 이하 필수{" "}
+              <span className="block my-1 text-sm text-slate-700">
+                파일 선택 즉시 개인정보가 포함될 수 있는 PDF 원본 전체를 외부
+                서비스 Google Gemini로 전송해 분석합니다. 저장은 별도로
+                진행합니다.
+              </span>
               <input
                 type="file"
                 accept="application/pdf"
@@ -239,23 +244,29 @@ export default function Review({
                     run(async () => {
                       update(undefined);
                       select(undefined);
-                      const data = await read(f, async () => {
-                        try {
-                          const { columns } = await (
-                            await call(id, "analyze", {}, undefined, renewal)
-                          ).json();
-                          if (columns) {
-                            tell(
-                              "Gemini 표준 열 대조 완료 · 계약과 담보는 원본에서 확인하세요.",
+                      const { data, used, received } = await read(
+                        f,
+                        async () => {
+                          try {
+                            return (
+                              (
+                                await (
+                                  await call(id, "analyze", {}, f, renewal)
+                                ).json()
+                              ).facts ?? null
                             );
-                            return columns;
+                          } catch {
+                            return null;
                           }
-                        } catch {}
-                        tell(
-                          "Gemini 표준 열 대조 불가 · 기본 분석을 유지합니다. 미연결 내역을 확인하세요.",
-                        );
-                        return null;
-                      });
+                        },
+                      );
+                      tell(
+                        used
+                          ? "Gemini 원본 분석 완료 · 저장 전 계약과 담보를 대조하세요."
+                          : received
+                            ? "Gemini 결과와 원문 대조 불일치 · 기본 분석을 표시합니다."
+                            : "Gemini 분석 실패 · 기본 분석을 표시합니다. 원본과 대조하세요.",
+                      );
                       update(data);
                       select(f);
                     });

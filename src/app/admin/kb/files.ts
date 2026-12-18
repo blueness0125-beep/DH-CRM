@@ -1,4 +1,4 @@
-import { parse, summary, type Body } from "./model";
+import { reconcile, summary, type Body } from "./model";
 type Token = { x: number; s: string; width: number };
 function columns(lines: Token[][]) {
   let cuts: number[] = [];
@@ -25,7 +25,7 @@ function columns(lines: Token[][]) {
 }
 export async function read(
   file: File,
-  assist?: () => Promise<Record<string, string> | null>,
+  assist: () => Promise<import("../../api/kb/guide").Extraction | null>,
 ) {
   if (file.size > 3000000) throw Error("3MB 이하 PDF를 선택하세요");
   const pdf = await import("pdfjs-dist");
@@ -75,31 +75,8 @@ export async function read(
             ),
       );
     }
-    const first = parse(pages);
-    if (
-      assist &&
-      (!first.cards.length ||
-        !first.items.length ||
-        first.items.some((x) => x.contract < 0) ||
-        first.warnings.length ||
-        pages.some((page) =>
-          page.some((line) => /가입상품명|보험상품명|보험회사명/.test(line)),
-        ))
-    ) {
-      const guide = await assist();
-      if (guide) {
-        const next = parse(pages, guide);
-        const linked = (b: Body) =>
-          b.items.filter((x) => x.contract >= 0).length;
-        if (
-          next.cards.length >= first.cards.length &&
-          next.items.length >= first.items.length &&
-          linked(next) >= linked(first)
-        )
-          return next;
-      }
-    }
-    return first;
+    const facts = await assist();
+    return { ...reconcile(pages, facts), received: !!facts };
   } finally {
     await task.destroy();
   }

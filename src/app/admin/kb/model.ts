@@ -543,3 +543,152 @@ function samePeriod(a: string, b: string) {
   const left = key(a);
   return !!left && left === key(b);
 }
+
+// Model output is an unverified transcription. Require source rows, never add it to local totals.
+export function reconcile(
+  pages: string[][],
+  facts: import("../../api/kb/guide").Extraction | null,
+) {
+  const local = parse(pages, {
+    보험상품명: "상품명",
+    가입상품명: "상품명",
+    보험회사명: "회사명",
+  });
+  const fallback = { data: local, used: false };
+  if (!facts) return fallback;
+  const normalized = (s: string) => compact(s).replace(/,/g, "");
+  function source(page: number, cells: string[]) {
+    const lines = pages[page - 1];
+    if (!lines) return;
+    return lines.find((line) => {
+      const text = normalized(line);
+      return cells.filter(Boolean).every((cell) => {
+        const token = normalized(cell);
+        if (!/^\d/.test(token)) return text.includes(token);
+        const escaped = token
+          .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+          .replace(/(원|만|\/|일)/g, "\\s*$1");
+        return new RegExp("(^|[^0-9.])" + escaped + "(?![0-9])").test(
+          line.replace(/,/g, ""),
+        );
+      });
+    });
+  }
+  const cards: Card[] = [],
+    items: Item[] = [];
+  const warnings: string[] = [];
+  const seen = new Set<string>();
+  for (const row of facts.contracts) {
+    const { page, company, product, status, monthly, start, end, payment } =
+      row;
+    const line = source(page, [
+      company,
+      product,
+      status,
+      monthly,
+      start,
+      end,
+      payment,
+    ]);
+    if (!company || !product || !line || seen.has(page + ":" + line))
+      return fallback;
+    seen.add(page + ":" + line);
+    const original = local.cards.filter(
+      (c) =>
+        c.page === page &&
+        compact(c.company) === compact(company) &&
+        compact(c.product) === compact(product) &&
+        samePeriod(c.period, start + " ~ " + end),
+    );
+    const old = original.length === 1 ? original[0] : undefined;
+    cards.push({
+      company,
+      product,
+      page,
+      verified: false,
+      status: status || "미확인",
+      period: start && end ? start + " ~ " + end : "",
+      payment: old?.payment ?? "확인 필요",
+      ref: old?.ref,
+      payTerm: old?.payTerm,
+      premium:
+        old?.premium ??
+        (/미납|가족|대납/.test(line) ||
+        !/^\d+원$/.test(normalized(monthly)) ||
+        !pages[page - 1].some((s) => /월납?보험료/.test(compact(s)))
+          ? null
+          : Number(normalized(monthly).slice(0, -1))),
+    });
+  }
+  for (const row of facts.details) {
+    const {
+      page,
+      company,
+      product,
+      title,
+      category,
+      start,
+      end,
+      amount: face,
+      basis,
+      status,
+    } = row;
+    const line = source(page, [
+      company,
+      product,
+      title,
+      category,
+      start,
+      end,
+      face,
+      basis,
+      status,
+    ]);
+    if (!line || (!title && !category) || seen.has(page + ":" + line))
+      return fallback;
+    seen.add(page + ":" + line);
+    const period = start && end ? start + " ~ " + end : "";
+    let candidates = cards.flatMap((c, i) =>
+      compact(c.company) === compact(company) &&
+      compact(c.product) === compact(product)
+        ? [i]
+        : [],
+    );
+    if (candidates.length > 1)
+      candidates = candidates.filter((i) =>
+        samePeriod(cards[i].period, period),
+      );
+    const contract = candidates.length === 1 ? candidates[0] : -1;
+    if (contract < 0) warnings.push(page + "쪽 담보 연결 확인");
+    const name = category + " " + title;
+    const kind =
+      basis === "실손형" || /실손형/.test(name) ? -1 : classify(compact(name));
+    items.push({
+      page,
+      contract,
+      raw: line,
+      category,
+      title,
+      period,
+      face,
+      basis: basis === "정액형" || basis === "실손형" ? basis : undefined,
+      cover:
+        status === "유효" || status === "종료"
+          ? status
+          : status || !!start !== !!end
+            ? "확인 필요"
+            : undefined,
+      kind,
+      value: kind < 0 ? null : benefit(name + " " + face, kind),
+      ok: false,
+    });
+  }
+  if (
+    cards.length < local.cards.length ||
+    items.length < local.items.length ||
+    items.filter((x) => x.contract >= 0).length <
+      local.items.filter((x) => x.contract >= 0).length
+  )
+    return fallback;
+  return { data: { cards, items, warnings, checked: false }, used: true };
+}
