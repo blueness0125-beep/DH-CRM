@@ -557,10 +557,14 @@ export function reconcile(
   const fallback = { data: local, used: false };
   if (!facts) return fallback;
   const normalized = (s: string) => compact(s).replace(/,/g, "");
-  function source(page: number, cells: string[]) {
+  function source(
+    page: number,
+    cells: string[],
+    predicted: string,
+  ): { line?: string; product?: string } {
     const lines = pages[page - 1];
-    if (!lines) return;
-    return lines.find((line) => {
+    if (!lines) return {};
+    const hits = lines.filter((line) => {
       const text = normalized(line);
       return cells.filter(Boolean).every((cell) => {
         const token = normalized(cell);
@@ -573,23 +577,48 @@ export function reconcile(
         );
       });
     });
+    // Product OCR may omit a plan suffix. Prefer the measured PDF column
+    // only for a unique row identified independently by the remaining fields.
+    const candidates = hits
+      .map((line) => {
+        const parts = line.split("\t");
+        const header = lines
+          .slice(0, lines.indexOf(line))
+          .reverse()
+          .map((l) => l.split("\t").map(compact))
+          .find(
+            (h) =>
+              h.length === parts.length &&
+              h.some((v) => /^(보험|가입)?상품명$/.test(v)),
+          );
+        const index =
+          header?.findIndex((v) => /^(보험|가입)?상품명$/.test(v)) ?? -1;
+        const actual = index >= 0 ? parts[index].trim() : "";
+        const product =
+          actual ||
+          (predicted && normalized(line).includes(normalized(predicted))
+            ? predicted
+            : "");
+        return { line, product };
+      })
+      .filter((c) => c.product);
+    if (candidates.length === 1) return candidates[0];
+    const exact = candidates.filter(
+      (c) => compact(c.product) === compact(predicted),
+    );
+    return exact.length === 1 ? exact[0] : {};
   }
   const cards: Card[] = [],
     items: Item[] = [];
   const warnings: string[] = [];
   const seen = new Set<string>();
   for (const row of facts.contracts) {
-    const { page, company, product, status, monthly, start, end, payment } =
-      row;
-    const line = source(page, [
-      company,
-      product,
-      status,
-      monthly,
-      start,
-      end,
-      payment,
-    ]);
+    const { page, company, status, monthly, start, end, payment } = row;
+    const { line, product } = source(
+      page,
+      [company, status, monthly, start, end, payment],
+      row.product,
+    );
     if (!company || !product || !line || seen.has(page + ":" + line))
       return fallback;
     seen.add(page + ":" + line);
@@ -624,7 +653,6 @@ export function reconcile(
     const {
       page,
       company,
-      product,
       title,
       category,
       start,
@@ -633,18 +661,17 @@ export function reconcile(
       basis,
       status,
     } = row;
-    const line = source(page, [
-      company,
-      product,
-      title,
-      category,
-      start,
-      end,
-      face,
-      basis,
-      status,
-    ]);
-    if (!line || (!title && !category) || seen.has(page + ":" + line))
+    const { line, product } = source(
+      page,
+      [company, title, category, start, end, face, status],
+      row.product,
+    );
+    if (
+      !line ||
+      !product ||
+      (!title && !category) ||
+      seen.has(page + ":" + line)
+    )
       return fallback;
     seen.add(page + ":" + line);
     const period = start && end ? start + " ~ " + end : "";
@@ -660,18 +687,36 @@ export function reconcile(
       );
     const contract = candidates.length === 1 ? candidates[0] : -1;
     if (contract < 0) warnings.push(page + "쪽 담보 연결 확인");
-    const name = category + " " + title;
+    const fields = line.split("\t");
+    const header = pages[page - 1]
+      .slice(0, pages[page - 1].indexOf(line))
+      .reverse()
+      .map((l) => l.split("\t").map(compact))
+      .find((h) => h.length === fields.length && h.includes("회사담보명"));
+    const from = (k: string) => fields[header?.indexOf(k) ?? -1]?.trim();
+    const originalCategory = from("신정원담보명") || category;
+    const originalTitle = from("회사담보명") || title;
+    const originalFace = from("가입금액") || face;
+    if (face && normalized(originalFace) !== normalized(face)) return fallback;
+    const explicitBasis =
+      basis && compact(line).includes(basis) ? basis : undefined;
+    const name = originalCategory + " " + originalTitle;
     const kind =
-      basis === "실손형" || /실손형/.test(name) ? -1 : classify(compact(name));
+      explicitBasis === "실손형" || /실손형/.test(name)
+        ? -1
+        : classify(compact(name));
     items.push({
       page,
       contract,
       raw: line,
-      category,
-      title,
+      category: originalCategory,
+      title: originalTitle,
       period,
-      face,
-      basis: basis === "정액형" || basis === "실손형" ? basis : undefined,
+      face: originalFace,
+      basis:
+        explicitBasis === "정액형" || explicitBasis === "실손형"
+          ? explicitBasis
+          : undefined,
       cover:
         status === "유효" || status === "종료"
           ? status
@@ -679,7 +724,7 @@ export function reconcile(
             ? "확인 필요"
             : undefined,
       kind,
-      value: kind < 0 ? null : benefit(name + " " + face, kind),
+      value: kind < 0 ? null : benefit(name + " " + originalFace, kind),
       ok: false,
     });
   }

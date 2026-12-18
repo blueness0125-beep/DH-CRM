@@ -77,3 +77,34 @@ assert.equal(
 console.log(
   "inline PDF, source bounds, unverified, duplicate, invalid and timeout PASS",
 );
+const measured = [
+  [
+    "전체 계약리스트",
+    "회사명\t상품명\t계약상태\t보험시기\t보험종기\t월보험료",
+    "예시생명\t건강A플랜\t정상\t2020.01.01\t2050.01.01\t85,000원",
+  ],
+  [
+    "상품별 가입담보상세",
+    "신정원담보명\t회사명\t상품명\t회사담보명\t가입금액\t보험시기\t보험종기",
+    "정액형\t예시생명\t건강A플랜\t일반암진단\t1000만원\t2020.01.01\t2050.01.01",
+  ],
+];
+const measuredResult = reconcile(measured, facts);
+assert.equal(measuredResult.used, true);
+assert.equal(measuredResult.data.cards[0].product, "건강A플랜");
+assert.equal(measuredResult.data.items[0].contract, 0);
+assert.equal(
+  reconcile(
+    [measured[0], [...measured[1], measured[1][2].replace("건강A", "건강B")]],
+    facts,
+  ).used,
+  false,
+);
+console.log("measured product and ambiguous source PASS");
+const uncertain = reconcile(measured, {
+  ...facts,
+  details: [{ ...row, basis: "실손형" }],
+});
+assert.equal(uncertain.data.items[0].basis, undefined);
+assert.equal(uncertain.data.items[0].value, 1000);
+console.log("unsupported model basis ignored PASS");
