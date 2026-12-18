@@ -227,7 +227,7 @@ function classify(name: string) {
         /질병.*간병인사용/,
       ].findIndex((re) => re.test(name));
 }
-export function parse(pages: string[][]): Body {
+export function parse(pages: string[][], guide?: Record<string, string>): Body {
   if (
     pages.some((page) =>
       /전체계약리스트|상품별가입담보상세|신정원담보명/.test(
@@ -235,7 +235,7 @@ export function parse(pages: string[][]): Body {
       ),
     )
   )
-    return tables(pages);
+    return tables(pages, guide);
   const cards: Card[] = [],
     items: Item[] = [],
     warnings: string[] = [];
@@ -302,7 +302,7 @@ const compact = (s: string) => s.replace(/\s/g, "");
 const dateToken = /\b(?:19|20|21)\d\d(?:[./-]\d{1,2}){1,2}\b/g;
 const money =
   /(?:^|\s)([\d,]+(?:\.\d+)?\s*(?:만\s*)?원(?:\s*\/\s*(?:일|년|회|월))?)(?=\s|$)/g;
-function tables(pages: string[][]): Body {
+function tables(pages: string[][], guide?: Record<string, string>): Body {
   const cards: Card[] = [],
     items: Item[] = [],
     warnings: string[] = [];
@@ -330,6 +330,13 @@ function tables(pages: string[][]): Body {
         /회사명|보험사|보험회사/.test(compact(raw))
       ) {
         headers = cols.map(compact);
+        if (guide) {
+          const mapped = headers.map((h) =>
+            Object.hasOwn(guide, h) ? guide[h] : h,
+          );
+          if (new Set(mapped).size === mapped.length) headers = mapped;
+          else warn(page, "중복 열 · 원본 확인");
+        }
         continue;
       }
       const fields: Record<string, string> =
@@ -451,8 +458,10 @@ function tables(pages: string[][]): Body {
         ),
       ).size === 1
     )
-      candidates = candidates.filter(
-        (i) => compact(cards[i].period) === compact(period),
+      candidates = candidates.filter((i) =>
+        guide
+          ? samePeriod(cards[i].period, period)
+          : compact(cards[i].period) === compact(period),
       );
     const contract = candidates.length === 1 ? candidates[0] : -1;
     const face = f.가입금액 || [...raw.matchAll(money)].at(-1)?.[1] || "";
@@ -512,4 +521,25 @@ function tables(pages: string[][]): Body {
   if (!cards.length || !items.length)
     warnings.push("계약 또는 담보 인식 실패 · 원본 확인");
   return { cards, items, warnings, checked: false };
+}
+
+// Only normalize complete valid date pairs. No nearest dates or partial matches.
+function samePeriod(a: string, b: string) {
+  const key = (s: string) => {
+    const pair = compact(s).split(/[~〜–]/);
+    if (pair.length !== 2) return;
+    const days = pair.map((d) => {
+      if (!/^\d{4}[./-]\d{1,2}[./-]\d{1,2}$/.test(d)) return NaN;
+      const [y, m, n] = d.split(/[./-]/).map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, n));
+      return dt.getUTCFullYear() === y &&
+        dt.getUTCMonth() === m - 1 &&
+        dt.getUTCDate() === n
+        ? dt.getTime()
+        : NaN;
+    });
+    if (days[0] <= days[1]) return days.join("/");
+  };
+  const left = key(a);
+  return !!left && left === key(b);
 }

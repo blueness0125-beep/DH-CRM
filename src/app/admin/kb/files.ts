@@ -9,7 +9,7 @@ function columns(lines: Token[][]) {
       /상품명/.test(raw) &&
       /회사명|보험사|보험회사/.test(raw) &&
       tokens.length >= 3 &&
-      tokens.some((t) => t.s === "상품명")
+      tokens.some((t) => /^(가입|보험)?상품명$/.test(t.s))
     ) {
       cuts = tokens
         .slice(1)
@@ -23,7 +23,10 @@ function columns(lines: Token[][]) {
     return row.map((c) => c.join(" ")).join("\t");
   });
 }
-export async function read(file: File) {
+export async function read(
+  file: File,
+  assist?: () => Promise<Record<string, string> | null>,
+) {
   if (file.size > 3000000) throw Error("3MB 이하 PDF를 선택하세요");
   const pdf = await import("pdfjs-dist");
   pdf.GlobalWorkerOptions.workerSrc = new URL(
@@ -72,7 +75,31 @@ export async function read(file: File) {
             ),
       );
     }
-    return parse(pages);
+    const first = parse(pages);
+    if (
+      assist &&
+      (!first.cards.length ||
+        !first.items.length ||
+        first.items.some((x) => x.contract < 0) ||
+        first.warnings.length ||
+        pages.some((page) =>
+          page.some((line) => /가입상품명|보험상품명|보험회사명/.test(line)),
+        ))
+    ) {
+      const guide = await assist();
+      if (guide) {
+        const next = parse(pages, guide);
+        const linked = (b: Body) =>
+          b.items.filter((x) => x.contract >= 0).length;
+        if (
+          next.cards.length >= first.cards.length &&
+          next.items.length >= first.items.length &&
+          linked(next) >= linked(first)
+        )
+          return next;
+      }
+    }
+    return first;
   } finally {
     await task.destroy();
   }

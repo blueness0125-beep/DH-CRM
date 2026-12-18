@@ -1,3 +1,4 @@
+import { getGuide } from "./guide";
 import { renewalAccess } from "./renewal";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as admin } from "@supabase/supabase-js";
@@ -98,6 +99,10 @@ export async function POST(req: Request) {
   const current = r ?? { version: 0, rules: defaults };
   const json = (v: unknown) =>
     Response.json(v, { headers: { "Cache-Control": "private,no-store" } });
+  if (x.action === "analyze") {
+    if (d || multipart) return fail(409);
+    return json({ columns: await getGuide() });
+  }
   if (x.action === "load")
     return json({ name: c.name, canManageRules, d, current });
   if (x.action === "source") {

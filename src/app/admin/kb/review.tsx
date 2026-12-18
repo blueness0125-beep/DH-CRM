@@ -239,7 +239,23 @@ export default function Review({
                     run(async () => {
                       update(undefined);
                       select(undefined);
-                      const data = await read(f);
+                      const data = await read(f, async () => {
+                        try {
+                          const { columns } = await (
+                            await call(id, "analyze", {}, undefined, renewal)
+                          ).json();
+                          if (columns) {
+                            tell(
+                              "Gemini 표준 열 대조 완료 · 계약과 담보는 원본에서 확인하세요.",
+                            );
+                            return columns;
+                          }
+                        } catch {}
+                        tell(
+                          "Gemini 표준 열 대조 불가 · 기본 분석을 유지합니다. 미연결 내역을 확인하세요.",
+                        );
+                        return null;
+                      });
                       update(data);
                       select(f);
                     });
