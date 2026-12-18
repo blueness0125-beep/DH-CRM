@@ -1,33 +1,33 @@
 import assert from "node:assert/strict";
 import { guide } from "../src/app/api/kb/guide.ts";
 import { parse } from "../src/app/admin/kb/model.ts";
-const columns = [
-  "회사명",
-  "상품명",
-  "상품명",
-  "보험시기",
-  "보험종기",
-  "보험시기",
-  "보험종기",
-  "보험시기",
-  "보험종기",
-  "계약상태",
-  "회사담보명",
-];
-const matches = ["P2", "REVIEW", "P1"];
+const columns = {
+  보험회사명: "회사명",
+  가입상품명: "상품명",
+  보험상품명: "상품명",
+  계약시작일: "보험시기",
+  계약종료일: "보험종기",
+  보장개시일: "보험시기",
+  보장종료일: "보험종기",
+  보험개시일: "보험시기",
+  보험만기일: "보험종기",
+  계약현황: "계약상태",
+  보험사담보명: "회사담보명",
+};
+const matches = { B1: "P2", B2: "REVIEW", B3: "P1" };
 let calls = 0;
 const g = await guide(async (...args) => {
   calls++;
   assert.deepEqual(args, []);
-  return JSON.stringify({ columns, matches });
+  return JSON.stringify({ columns, ...matches });
 });
 assert.equal(calls, 1);
 assert.equal(g.보험회사명, "회사명");
 for (const wrong of [
   "bad",
-  JSON.stringify({ columns, matches, amount: 1 }),
-  JSON.stringify({ columns, matches: ["P2", "P9", "P1"] }),
-  JSON.stringify({ columns: columns.map(() => "상품명"), matches }),
+  JSON.stringify({ columns, ...matches, amount: 1 }),
+  JSON.stringify({ columns, ...matches, B2: "P9" }),
+  JSON.stringify({ columns: { ...columns, 보험회사명: "상품명" }, ...matches }),
 ])
   assert.equal(await guide(async () => wrong), null);
 assert.equal(

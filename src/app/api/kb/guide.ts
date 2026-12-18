@@ -29,14 +29,17 @@ const fixture = {
   ],
 };
 const prompt =
-  "Synthetic insurance schema. Map each headers entry to a targets label or REVIEW in order. Each synthetic row has ID, insurer token, product token, start token, end token. Return matches in benefits order using only unique full matches by all four tokens. A match is the matching policy ID alone, never a benefit ID. Use exactly three string entries in matches. Unknown tokens require REVIEW. Return JSON {columns:string[],matches:string[]}. " +
+  "Map Korean headers to their canonical targets by meaning. Use REVIEW when unsure. Return one property per header in columns. Independently, for each benefit B1, B2, B3 return the policy ID whose tokens at positions 2 through 5 are identical to the benefit tokens. Ignore each row's first element (its own ID). Any '?' in a benefit always means REVIEW. " +
   JSON.stringify(fixture);
 const schema = z
   .object({
-    columns: z.array(z.string()).length(fixture.headers.length),
-    matches: z.tuple([z.literal("P2"), z.literal("REVIEW"), z.literal("P1")]),
+    columns: z.record(z.string(), z.string()),
+    B1: z.literal("P2"),
+    B2: z.literal("REVIEW"),
+    B3: z.literal("P1"),
   })
   .strict();
+const policyChoice = { type: "string", enum: ["P1", "P2", "REVIEW"] };
 async function generate() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("unconfigured");
@@ -55,10 +58,21 @@ async function generate() {
       responseJsonSchema: {
         type: "object",
         properties: {
-          columns: { type: "array", items: { type: "string" } },
-          matches: { type: "array", items: { type: "string" } },
+          columns: {
+            type: "object",
+            properties: Object.fromEntries(
+              fixture.headers.map((h) => [
+                h,
+                { type: "string", enum: [...fixture.targets, "REVIEW"] },
+              ]),
+            ),
+            required: fixture.headers,
+          },
+          B1: policyChoice,
+          B2: policyChoice,
+          B3: policyChoice,
         },
-        required: ["columns", "matches"],
+        required: ["columns", "B1", "B2", "B3"],
       },
     },
   });
@@ -70,8 +84,10 @@ export async function guide(request = generate) {
     if (!text || text.length > 4096) return null;
     const result = schema.parse(JSON.parse(text));
     const columns: Record<string, string> = {};
-    for (const [i, key] of fixture.headers.entries()) {
-      const target = result.columns[i];
+    if (Object.keys(result.columns).length !== fixture.headers.length)
+      return null;
+    for (const key of fixture.headers) {
+      const target = result.columns[key];
       if (target === "REVIEW") continue;
       if (target !== aliases[key]) return null;
       columns[key] = target;
