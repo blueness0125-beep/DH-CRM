@@ -6,7 +6,7 @@ import { download, read } from "./files";
 type Rules = { version: number; rules: number[][] };
 type View = {
   name: string;
-  review: boolean;
+  canManageRules: boolean;
   current: Rules;
   d: null | {
     revision: number;
@@ -86,9 +86,9 @@ export default function Review({
         {back} · {msg}
       </>
     );
-  const { review, d, current, name } = v;
+  const { canManageRules, d, current, name } = v;
   const stage = d?.stage ?? "정리 중";
-  const editable = !review && ["정리 중", "수정 요청"].includes(stage);
+  const editable = ["정리 중", "수정 요청"].includes(stage);
   const { rules, version } = settings || editable || !d ? current : d.report;
   const s = b && summary(editable ? { ...b, asOf: undefined } : b, rules);
   function save(action: string) {
@@ -137,7 +137,7 @@ export default function Review({
                 <input
                   key={j}
                   type="number"
-                  disabled={!review}
+                  disabled={!canManageRules}
                   value={n || ""}
                   onChange={(e) => {
                     row[j] = +e.target.value;
@@ -147,7 +147,7 @@ export default function Review({
               ))}
             </div>
           ))}
-          {review && (
+          {canManageRules && (
             <button onClick={() => save("rules")}>관리자 · 새 버전 저장</button>
           )}
         </>
@@ -179,8 +179,7 @@ export default function Review({
                 원본 PDF 열기
               </button>
             )}
-            {review &&
-              d &&
+            {d &&
               b &&
               ["검토 요청", "그대로 유지", "제안서 생성"].includes(stage) && (
                 <button
@@ -212,7 +211,6 @@ export default function Review({
               />
             </label>
           )}
-          {review && !d && "담당자가 자료를 등록하기 전입니다."}
           {d?.report.note && <p>검토 의견 · {d.report.note}</p>}
           {b && s && (
             <>
@@ -585,7 +583,7 @@ export default function Review({
                   <button onClick={() => save("검토 요청")}>검토 요청</button>
                 </div>
               )}
-              {review && stage === "검토 요청" && (
+              {stage === "검토 요청" && (
                 <div className="flex flex-wrap gap-2">
                   <input
                     placeholder="검토 의견"

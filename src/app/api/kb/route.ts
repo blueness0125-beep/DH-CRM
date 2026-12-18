@@ -52,8 +52,9 @@ export async function POST(req: Request) {
     .select("*")
     .eq("customer", x.id)
     .single();
-  const review = a?.reviewer === user.id;
-  if (!review && a?.editor !== user.id) return fail();
+  // The two legacy slots identify people, never workflow roles.
+  if (!a || (a.editor !== user.id && a.reviewer !== user.id)) return fail();
+  const canManageRules = process.env.KB_RULE_ADMIN_ID === user.id;
   const query = () =>
     db
       .from("kb_cases")
@@ -64,8 +65,7 @@ export async function POST(req: Request) {
   if (error) return fail(503);
   let source = "";
   if (multipart) {
-    if (review || d || !["정리 중", "검토 요청"].includes(x.action))
-      return fail();
+    if (d || !["정리 중", "검토 요청"].includes(x.action)) return fail();
     if (
       !upload ||
       typeof upload === "string" ||
@@ -92,7 +92,8 @@ export async function POST(req: Request) {
   const current = r ?? { version: 0, rules: defaults };
   const json = (v: unknown) =>
     Response.json(v, { headers: { "Cache-Control": "private,no-store" } });
-  if (x.action === "load") return json({ name: c.name, review, d, current });
+  if (x.action === "load")
+    return json({ name: c.name, canManageRules, d, current });
   if (x.action === "source") {
     const { data: s } = await db
       .from("kb_cases")
@@ -110,13 +111,10 @@ export async function POST(req: Request) {
         })
       : fail();
   }
-  if (
-    x.action === "rules" &&
-    review &&
-    rules.safeParse(x.rules).success &&
-    current.version === x.version &&
-    process.env.KB_RULE_ADMIN_ID === user.id
-  ) {
+  if (x.action === "rules") {
+    if (!canManageRules) return fail();
+    if (!rules.safeParse(x.rules).success) return fail(400);
+    if (current.version !== x.version) return fail(409);
     const { error } = await db
       .from("kb_rules")
       .insert({ rules: x.rules, author: user.id });
@@ -125,11 +123,8 @@ export async function POST(req: Request) {
   const stage = x.action;
   if (x.revision !== (d?.revision ?? 0)) return fail(409);
   let report = d?.report;
-  if (review) {
-    if (
-      d?.stage !== "검토 요청" ||
-      !["수정 요청", "그대로 유지", "제안서 생성"].includes(stage)
-    )
+  if (d?.stage === "검토 요청") {
+    if (!["수정 요청", "그대로 유지", "제안서 생성"].includes(stage))
       return fail();
     report = { ...report, note: String(x.note ?? "").slice(0, 500) };
   } else {
