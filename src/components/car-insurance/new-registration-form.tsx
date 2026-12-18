@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react"
 import Link from "next/link"
+import dynamic from "next/dynamic"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -92,7 +93,10 @@ type EditPrefill = {
   이미지경로: string | null
 }
 
+const Review = dynamic(() => import("@/app/admin/kb/review"))
+
 type Props = {
+  inline?: boolean
   mode?: "create" | "edit"
   edit?: EditPrefill
 }
@@ -102,10 +106,11 @@ function splitUrls(raw: string | null | undefined): string[] {
   return raw.split("\n").map((s) => s.trim()).filter(Boolean)
 }
 
-export function NewCarInsuranceForm({ mode = "create", edit }: Props) {
+export function NewCarInsuranceForm({ inline, mode = "create", edit }: Props) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const prefilledCustomerId = searchParams.get("customer_id")
+  const renewal = inline && !edit ? searchParams.get("renewal") : null
   const isEdit = mode === "edit" && !!edit
 
   const [customer, setCustomer] = useState<Customer | null>(edit?.customer ?? null)
@@ -442,7 +447,7 @@ export function NewCarInsuranceForm({ mode = "create", edit }: Props) {
       <div className="flex items-start justify-between gap-2">
         <div>
           <h1 className="text-2xl font-bold">
-            {isEdit ? "자동차보험 정보 수정" : "자동차보험 신규 등록"}
+            {isEdit ? "자동차보험 정보 수정" : renewal ? "자동차보험 정보 등록" : "자동차보험 신규 등록"}
           </h1>
           <p className="text-sm text-muted-foreground">
             {!customer
@@ -516,9 +521,20 @@ export function NewCarInsuranceForm({ mode = "create", edit }: Props) {
             </CardContent>
           </Card>
 
+          {renewal && customer.id === prefilledCustomerId && (
+            <details key={customer.id + ":" + renewal} className="rounded-xl border bg-card p-4" onPaste={e => e.stopPropagation()}>
+              <summary className="cursor-pointer font-semibold text-teal-700">
+                KB 보장분석 · 제안서 <span className="ml-2 text-xs font-normal text-muted-foreground">선택 · 자동차보험과 별도 저장</span>
+              </summary>
+              <div className="mt-4">
+                <Review id={customer.id} renewal={renewal} />
+              </div>
+            </details>
+          )}
+
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <input type="hidden" {...register("customer_id")} />
-            {process.env.NEXT_PUBLIC_KB_REVIEW === "1" && watch("customer_id") && <a className="text-sm font-semibold text-teal-700" target="_blank" rel="noopener" href={`/admin/kb/${watch("customer_id")}`}>보장분석 ↗</a>}
+            {process.env.NEXT_PUBLIC_KB_REVIEW === "1" && !renewal && watch("customer_id") && <a className="text-sm font-semibold text-teal-700" target="_blank" rel="noopener" href={`/admin/kb/${watch("customer_id")}`}>보장분석 ↗</a>}
 
             <Tabs defaultValue="info">
               <TabsList>

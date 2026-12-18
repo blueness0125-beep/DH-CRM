@@ -14,8 +14,14 @@ type View = {
     report: Body & Rules & { note?: string };
   };
 };
-async function call(id: string, action: string, data = {}, file?: File) {
-  const metadata = JSON.stringify({ id, action, ...data });
+async function call(
+  id: string,
+  action: string,
+  data = {},
+  file?: File,
+  renewal?: string,
+) {
+  const metadata = JSON.stringify({ id, action, ...data, renewal });
   const form = new FormData();
   if (file) {
     form.append("metadata", metadata);
@@ -34,7 +40,9 @@ async function call(id: string, action: string, data = {}, file?: File) {
           415: "정상적인 PDF 파일을 선택하세요.",
           409: "다른 변경이 있습니다. 새로고침하세요.",
           422: "계약·담보 연결과 확인 체크를 완료하세요.",
-          403: "접근 권한 또는 서버 설정을 확인하세요.",
+          403: renewal
+            ? "갱신 대상과 접근 권한을 확인하세요. 자동차보험은 별도로 저장할 수 있습니다."
+            : "접근 권한 또는 서버 설정을 확인하세요.",
         } as Record<number, string>
       )[res.status] ?? "자료와 입력값을 확인하세요.",
     );
@@ -43,9 +51,11 @@ async function call(id: string, action: string, data = {}, file?: File) {
 export default function Review({
   id,
   settings = false,
+  renewal,
 }: {
   id: string;
   settings?: boolean;
+  renewal?: string;
 }) {
   const [v, set] = useState<View>(),
     [b, update] = useState<Body>(),
@@ -54,15 +64,22 @@ export default function Review({
     [busy, lock] = useState(false),
     [note, write] = useState("");
   useEffect(() => {
-    call(id, "load")
+    let active = true;
+    call(id, "load", {}, undefined, renewal)
       .then((r) => r.json())
       .then((data: View) => {
+        if (!active) return;
         set(data);
         update(data.d?.report);
         tell("");
       })
-      .catch((e) => tell(e.message));
-  }, [id]);
+      .catch((e) => {
+        if (active) tell(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, renewal]);
   async function run(fn: () => Promise<void>) {
     lock(true);
     tell("");
@@ -75,7 +92,7 @@ export default function Review({
     }
   }
   const base = "/admin/kb/" + id;
-  const back = (
+  const back = !renewal && (
     <a href={settings ? base : "/admin/customers/" + id}>
       ← {settings ? "보장분석" : "기존 고객 화면"}
     </a>
@@ -83,7 +100,7 @@ export default function Review({
   if (!v)
     return (
       <>
-        {back} · {msg}
+        {back} {msg}
       </>
     );
   const { canManageRules, d, current, name } = v;
@@ -104,8 +121,16 @@ export default function Review({
           note,
         },
         file,
+        renewal,
       );
-      location.reload();
+      const next: View = await (
+        await call(id, "load", {}, undefined, renewal)
+      ).json();
+      set(next);
+      update(next.d?.report);
+      select(undefined);
+      write("");
+      tell("저장했습니다.");
     });
   }
   return (
@@ -113,14 +138,16 @@ export default function Review({
       disabled={busy}
       className="mx-auto max-w-5xl space-y-3 text-sm [&_button]:rounded-lg [&_button]:bg-teal-800 [&_button]:px-4 [&_button]:py-2 [&_button]:text-white [&_input]:min-w-0 [&_input]:rounded [&_input]:border [&_input]:p-2 [&_a]:text-teal-700"
     >
-      <nav className="flex justify-between">
-        {back}
-        {!settings && (
-          <a href={base + "/settings"} target="_blank">
-            사무실 기준 v{current.version} ↗
-          </a>
-        )}
-      </nav>
+      {!renewal && (
+        <nav className="flex justify-between">
+          {back}
+          {!settings && (
+            <a href={base + "/settings"} target="_blank">
+              사무실 기준 v{current.version} ↗
+            </a>
+          )}
+        </nav>
+      )}
       <p role="alert" className="sticky top-0 bg-amber-50 text-amber-900">
         {busy ? "처리 중…" : msg}
       </p>
@@ -165,7 +192,9 @@ export default function Review({
                 onClick={() =>
                   run(async () => {
                     const url = URL.createObjectURL(
-                      await (await call(id, "source")).blob(),
+                      await (
+                        await call(id, "source", {}, undefined, renewal)
+                      ).blob(),
                     );
                     const a = document.createElement("a");
                     a.target = "_blank";

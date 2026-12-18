@@ -331,7 +331,7 @@ export function CarInsuranceDetail({ entry, onContractSaved }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <div className="flex flex-wrap gap-2">
           {entry.customer_id ? (
-            <Link href={`/admin/car-insurance/new?customer_id=${entry.customer_id}`}>
+            <Link href={`/admin/car-insurance/new?customer_id=${entry.customer_id}${process.env.NEXT_PUBLIC_KB_REVIEW === "1" ? "&renewal=" + encodeURIComponent(entry.등록번호) : ""}`}>
               <Button size="sm" variant="outline">
                 <FileText className="h-3.5 w-3.5 mr-1" />
                 자동차보험 정보 등록

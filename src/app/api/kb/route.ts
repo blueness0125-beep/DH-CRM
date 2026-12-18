@@ -1,3 +1,4 @@
+import { renewalAccess } from "./renewal";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as admin } from "@supabase/supabase-js";
 import { body, rules, defaults } from "@/app/admin/kb/model";
@@ -47,13 +48,18 @@ export async function POST(req: Request) {
     process.env.SUPABASE_SERVICE_ROLE_KEY,
     { auth: { persistSession: false } },
   );
-  const { data: a } = await db
+  const { data: a, error: accessError } = await db
     .from("kb_access")
     .select("*")
     .eq("customer", x.id)
-    .single();
-  // The two legacy slots identify people, never workflow roles.
-  if (!a || (a.editor !== user.id && a.reviewer !== user.id)) return fail();
+    .maybeSingle();
+  if (accessError) return fail();
+  const manual = a && (a.editor === user.id || a.reviewer === user.id);
+  if ("renewal" in x) {
+    // A manual assignment remains a narrower ACL on an existing pilot case.
+    if ((a && !manual) || !(await renewalAccess(sb, user.id, x.id, x.renewal)))
+      return fail();
+  } else if (!manual) return fail();
   const canManageRules = process.env.KB_RULE_ADMIN_ID === user.id;
   const query = () =>
     db

@@ -1,3 +1,4 @@
+import { createClient } from "@/lib/supabase/server"
 import { Suspense } from "react"
 import { Loader2 } from "lucide-react"
 import { NewCarInsuranceForm } from "@/components/car-insurance/new-registration-form"
@@ -6,7 +7,13 @@ export const metadata = {
   title: "자동차보험 신규 등록 | 동행지사",
 }
 
-export default function NewCarInsurancePage() {
+export default async function NewCarInsurancePage() {
+  const allowed = process.env.KB_RENEWAL_USER_IDS?.split(",").map(id => id.trim())
+  let inline = false
+  if (process.env.NEXT_PUBLIC_KB_REVIEW === "1" && allowed?.length) {
+    const { data: { user } } = await (await createClient()).auth.getUser()
+    inline = !!user && allowed.includes(user.id)
+  }
   return (
     <Suspense
       fallback={
@@ -15,7 +22,7 @@ export default function NewCarInsurancePage() {
         </div>
       }
     >
-      <NewCarInsuranceForm />
+      <NewCarInsuranceForm inline={inline} />
     </Suspense>
   )
 }
